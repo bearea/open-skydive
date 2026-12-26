@@ -338,6 +338,11 @@ class Session:
         # Only names, never paths. Do not copy the inventory into planner prompts or memory.
         names = data.get("app_names")
         self.update_catalog(names)
+        if (self.mode == "dry-run" and "commands.only" in self.capabilities
+                and "app.control" in self.capabilities and self.cfg.provider.startswith("rapid-mlx:")):
+            from .intent_router import warmup, worker
+
+            worker.submit(warmup)
         await self.emit(
             "session.created",
             session=self.id,
@@ -944,7 +949,7 @@ class Session:
                     if not intent:
                         raise instant.InstantError("未匹配到明确的单个应用操作，请补充指令")
                     self.tasks.note(f"本地网站预览 · {intent.text}" if intent.kind == "website"
-                                    else f"BGE 预览 · {intent.kind} {intent.text}", t.id)
+                                    else f"{intent.source or 'BGE'} 预览 · {intent.kind} {intent.text}", t.id)
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
                 b.executor.calculator = intent.kind == "calculate"

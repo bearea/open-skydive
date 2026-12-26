@@ -92,6 +92,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    source: str = ""  # local semantic preview provenance
 
 
 def _clean(text: str) -> str:

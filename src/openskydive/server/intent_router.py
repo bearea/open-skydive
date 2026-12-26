@@ -2,7 +2,7 @@
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from ..instant import Intent
@@ -28,6 +28,7 @@ UNSUPPORTED = re.compile(
     r"|什么|么$|准备|计划|考虑|假设|请问|说过|说说|只是|怎么|如何|是否|为什么|能否|吗|呢|何时|多久|什么时候|想知道|好像|应该"
     r"|留着|保留|刚|过了|[关退]了|(?:退出|最小化|隐藏|启动|打开)了|昨天|上次|前天|之前|曾经|定时|分钟|秒后|明天|稍后|提醒|接着|顺便|之后|然后|再(?!次)"
     r"|图标|登录|登陆|[帐账][号户]|注销|被|已经|自动|闪退|通知|设置|播放|暂停|停止|结束|卸载|保持|就好"
+    r"|为啥|老是|自己|担心|害怕|我怕|更新|(?:真|太|好|很)(?:慢|小|大|卡)|群聊"
     r"|发送|删除|文件|消息|搜索|密码|所有|全部|网页|官网|网站|管理后台|帮我看|帮我写"
 )
 
@@ -64,9 +65,16 @@ class Prediction:
     score: float
     margin: float
 
+    @property
+    def confident(self):
+        return self.score >= 0.80 and self.margin >= 0.025
+
     def intent(self, text):
-        if self.action == "other" or self.score < 0.80 or self.margin < 0.025:
+        if self.action == "other" or not self.confident:
             return None
+        return self.guarded(text)
+
+    def guarded(self, text):
         if self.action == "quit" and (text.count("退出") != 1 or re.search(r"关|藏|最小化|切换|打开", text)):
             return None
         if self.action == "close" and not re.search("关掉|关上|关闭|关了|关一下", text):
@@ -131,12 +139,42 @@ def website(text):
     return None
 
 
+def warmup():
+    from .text_intent import MODEL, classifier
+
+    if (MODEL / "model.safetensors").is_file():
+        router()
+        classifier()
+
+
+def fallback(guess, masked, text):
+    from .text_intent import classifier
+
+    if guess.action == "other" or guess.score < 0.80:
+        return None
+    if guess.action == "restore" and "最小化" in masked and not re.search("恢复|还原|从", masked):
+        return None
+    try:
+        action = classifier().predict(masked)
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return None
+    if action != guess.action:
+        return None
+    intent = guess.guarded(text)
+    return replace(intent, source="Qwen3-0.6B") if intent else None
+
+
 def preview(text, names):
     if len(text) > 100 or len(text.splitlines()) != 1:
         return None
     pair = extract(text, names)
     if pair is not None:
-        return router().rank(*pair).intent(text)
+        guess = router().rank(*pair)
+        if "还原" in pair[0] and guess.action != "restore":
+            return None
+        if guess.confident:
+            return guess.intent(text)
+        return fallback(guess, pair[0], text)
     if re.search(r"浏览器|官网|网站|管理后台|chrome|访问|https?://", text, re.I):
         return website(text)
     return None

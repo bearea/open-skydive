@@ -44,3 +44,39 @@ def test_semantic_preview_is_dry_run_only(monkeypatch, mode):
             assert calls == ["微信先放一边去"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("action, label, expected", [
+    ("hide", "hide", "hide WeChat"),
+    ("hide", "quit", None),
+    ("hide", None, None),
+    ("quit", "quit", None),
+    ("close", "close", None),
+])
+def test_confirmation_only(monkeypatch, action, label, expected):
+    from types import SimpleNamespace
+    from openskydive.server import text_intent
+
+    calls = []
+    model = SimpleNamespace(predict=lambda text: calls.append(text) or label)
+    monkeypatch.setattr(text_intent, "classifier", lambda: model)
+    guess = intent_router.Prediction(action, "WeChat", .85, .01)
+    intent = intent_router.fallback(guess, "藏一下应用", "藏一下微信")
+    assert calls == ["藏一下应用"]
+    assert (intent.text if intent else None) == expected
+    if intent:
+        assert intent.source == "Qwen3-0.6B"
+
+
+def test_missing_model_and_weak_candidate(monkeypatch):
+    from openskydive.server import text_intent
+
+    def missing():
+        raise FileNotFoundError()
+
+    monkeypatch.setattr(text_intent, "classifier", missing)
+    guess = intent_router.Prediction("hide", "WeChat", .85, .01)
+    assert intent_router.fallback(guess, "收起应用", "收起微信") is None
+    monkeypatch.setattr(text_intent, "classifier", lambda: pytest.fail("unexpected inference"))
+    guess = intent_router.Prediction("hide", "WeChat", .50, .01)
+    assert intent_router.fallback(guess, "应用", "微信") is None
