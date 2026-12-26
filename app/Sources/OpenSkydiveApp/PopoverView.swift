@@ -2,16 +2,50 @@ import OpenSkydiveClient
 import OpenSkydiveCore
 import SwiftUI
 
-/// Menu-bar popover: ask, pick a mode, watch the steps. Width 360.
+/// Menu-bar popover: ask, pick a mode, watch the steps.
 struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
     @FocusState var askFocused: Bool
 
+    private var activeStep: String? {
+        state.current?.steps.last(where: { $0.status == .active || $0.status == .waiting })?.id
+            ?? state.current?.steps.last?.id
+    }
+
     var body: some View {
+        let visible = NSScreen.main?.visibleFrame.size ?? CGSize(width: 800, height: 800)
         VStack(spacing: 0) {
-            header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+            header.padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    content
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 12)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: activeStep) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+                .onChange(of: state.current?.id) { _, _ in proxy.scrollTo("panel-top", anchor: .top) }
+            }
+            Divider()
+            footer.padding(.horizontal, 16).padding(.vertical, 10)
+        }
+        .frame(width: min(460, visible.width - 32), height: min(580, visible.height - 64))
+        .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 1).id("panel-top")
+            if let t = state.current {
+                now(t).padding(.horizontal, 14).padding(.bottom, 12)
+                Divider().padding(.bottom, 12)
+            }
             if let note = state.brainNote, state.status != .connected {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
             }
@@ -34,17 +68,9 @@ struct PopoverView: View {
                 Divider().overlay(P.hairline)
                 answerCard(a).padding(14)
             }
-            if let t = state.current {
-                Divider().overlay(P.hairline)
-                now(t).padding(14)
-            }
             Divider().overlay(P.hairline)
             recent.padding(14)
-            Divider().overlay(P.hairline)
-            footer.padding(.horizontal, 14).padding(.vertical, 9)
         }
-        .frame(width: 360)
-        .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
     }
 
     var statusText: (String, Color) {
@@ -106,7 +132,7 @@ struct PopoverView: View {
     var sending: some View {
         HStack(spacing: 6) {
             Circle().fill(P.canopy).frame(width: 6, height: 6)
-            Text(state.sendingText).font(T.callout).foregroundStyle(P.ink2).lineLimit(2)
+            Text(state.sendingText).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -115,13 +141,26 @@ struct PopoverView: View {
     var header: some View {
         HStack(spacing: 8) {
             DropMark(size: 16)
-            Text("OpenSkydive").font(T.headline).foregroundStyle(P.ink)
+            Text("Local Skydive").font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {
                 Circle().fill(statusText.1).frame(width: 6, height: 6)
                 Text(statusText.0).font(T.caption).foregroundStyle(P.ink2)
             }
             .accessibilityElement(children: .combine)
+            if state.current != nil {
+                Button { state.stop() } label: {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(P.cutaway).frame(width: 7, height: 7)
+                        Text("Stop").font(T.label).foregroundStyle(P.ink)
+                    }
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .background(Capsule().fill(P.surface))
+                    .overlay(Capsule().stroke(P.hairlineStrong, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop task")
+            }
             Button(action: openSettings) {
                 Image(systemName: "gearshape").font(.system(size: 13)).foregroundStyle(P.ink2).frame(width: 24, height: 24)
             }
@@ -164,9 +203,9 @@ struct PopoverView: View {
         HStack(spacing: 6) {
             Text("Press").font(T.caption).foregroundStyle(P.ink2)
             Keycap(text: state.companion.talk.display)
-            Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
+            Text("to toggle listening").font(T.caption).foregroundStyle(P.ink2)
             Spacer(minLength: 4)
-            Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+            Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).fixedSize(horizontal: false, vertical: true)
                 .help("Instant commands need no model: " + OpenSkydive.instantExamples.joined(separator: ", "))
         }
         .accessibilityElement(children: .combine)
@@ -207,7 +246,7 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Live").font(T.label).foregroundStyle(P.ink)
                 Text(state.live ? (state.liveDetail ?? "Listening and watching") : (state.liveDetail ?? "Talk while it watches and acts"))
-                    .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                    .font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
@@ -223,6 +262,7 @@ struct PopoverView: View {
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
                  : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
+                .fixedSize(horizontal: false, vertical: true)
                 .animation(Theme.Motion.snappy, value: state.mode)
         }
     }
@@ -231,7 +271,7 @@ struct PopoverView: View {
     func answerCard(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(text: "Answer", trailing: AnyView(Button("Dismiss") { state.answer = nil }.buttonStyle(LinkButton())))
-            Text(text).font(T.body).foregroundStyle(P.ink).lineLimit(6).textSelection(.enabled)
+            Text(text).font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Button("Copy") { state.copyAnswer() }.buttonStyle(SecondaryButton())
@@ -251,28 +291,20 @@ struct PopoverView: View {
                 SectionHeader(text: "Now")
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text(t.title).font(T.headline).foregroundStyle(P.ink).lineLimit(1)
+                        Text(t.title).font(T.headline).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Text(elapsed(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
-                        Button { state.stop() } label: {
-                            HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 1.5).fill(P.cutaway).frame(width: 7, height: 7)
-                                Text("Stop").font(T.label).foregroundStyle(P.ink)
-                            }
-                            .padding(.horizontal, 7).frame(height: 22)
-                            .background(Capsule().fill(P.surface))
-                            .overlay(Capsule().stroke(P.hairlineStrong, lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Stop task")
                     }
                     .padding(.bottom, 8)
+                    if t.steps.isEmpty {
+                        Text("正在规划下一步…").font(T.callout).foregroundStyle(P.ink2)
+                    }
                     ZStack(alignment: .topLeading) {
                         Rectangle().fill(P.hairlineStrong).frame(width: 1).padding(.leading, 7.5).padding(.vertical, 8)
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(t.steps) { s in
                                 stepRow(s, time: ctx.date.timeIntervalSinceReferenceDate)
-                                    .transition(.move(edge: .top).combined(with: .opacity))
+                                    .id(s.id)
                             }
                         }
                     }
@@ -288,7 +320,7 @@ struct PopoverView: View {
         HStack(spacing: 8) {
             StepGlyph(status: s.status, time: time).background(Circle().fill(P.surfaceSunken))
             Text(s.text).font(s.status == .active || s.status == .waiting ? T.headline : T.body)
-                .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).lineLimit(1)
+                .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).fixedSize(horizontal: false, vertical: true)
             Spacer()
             if s.status == .waiting {
                 Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.hold)
@@ -296,7 +328,8 @@ struct PopoverView: View {
                 Text(String(format: "%.1f s", s.totalMs / 1000)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
             }
         }
-        .frame(height: 24)
+        .padding(.vertical, 5)
+        .frame(minHeight: 26)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(s.status.rawValue), \(String(format: "%.1f", s.totalMs / 1000)) seconds")
     }
@@ -310,13 +343,26 @@ struct PopoverView: View {
             ForEach(state.recent) { t in
                 HStack(spacing: 8) {
                     StepGlyph(status: t.landed ? .done : .failed)
-                    Text(t.title).font(T.body).foregroundStyle(P.ink).lineLimit(1).truncationMode(.middle)
+                    Text(t.title).font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Text(formatDuration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
                     Text(ago(t.started)).font(T.caption).foregroundStyle(P.ink3).frame(width: 34, alignment: .trailing)
                 }
-                .frame(height: 26)
+                .frame(minHeight: 26)
                 .accessibilityElement(children: .combine)
+                if !t.steps.isEmpty || !t.notes.isEmpty {
+                    DisclosureGroup(t.landed ? "执行详情" : "查看停止原因和步骤") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(t.steps) { step in
+                                stepRow(step, time: Date.timeIntervalSinceReferenceDate)
+                            }
+                            ForEach(Array(t.notes.enumerated()), id: \.offset) { _, note in
+                                Text(note).font(T.callout).foregroundStyle(P.ink2)
+                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(T.caption).padding(.leading, 24)
+                }
             }
         }
     }
