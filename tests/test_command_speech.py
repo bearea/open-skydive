@@ -14,6 +14,8 @@ def test_hotwords_follow_catalog_and_caption():
     words = session.command_stt().hotwords
     assert {"退出", "关闭", "切换到", "最小化", "收起"} <= set(words)
     assert len(words) <= 72
+    assert vocabulary(catalog, partial="打开 tools") == vocabulary(catalog)
+    assert "Tool149" in vocabulary(catalog, partial="打开 tool149")
     session.update_catalog({**catalog, "新程序": "NewApp"})
     assert "新程序" in session.command_stt().hotwords
     session.update_catalog(catalog)

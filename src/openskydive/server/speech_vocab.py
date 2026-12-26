@@ -28,7 +28,10 @@ def vocabulary(names, priority=(), partial=""):
         name = canonical if _key(canonical) == alias else alias
         if not re.fullmatch(r"[\w .·+&-]{2,32}", name):
             continue
-        overlap = any(alias[i:i+2] in partial for i in range(len(alias)-1))
+        # Do not turn a fragment such as "Air" into a specific installed
+        # application. A wrong partial caption must not amplify its own error.
+        overlap = (bool(re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", partial))
+                   if alias.isascii() else any(pair in partial for pair in re.findall(r"[一-鿿]{2}", alias)))
         if overlap or _key(target) in priority or alias in priority:
             highlighted.append((not overlap, name))
         elif not name.isascii():
