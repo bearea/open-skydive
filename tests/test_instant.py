@@ -677,3 +677,19 @@ def test_teams_alias_targets_installed_client(text):
     assert instant.match(text, platform="macos", app_names=names).text == "360Teams"
     for other in ("打开电视", "打开计时"):
         assert instant.match(other, platform="macos", app_names=names) is None
+
+
+@pytest.mark.parametrize("action,phrases", [
+    ("play", ["播放音乐", "放首歌", "继续播放", "恢复播放", "放点音乐", "播放 QQ 音乐", "用QQ音乐放首歌", "音乐继续播放", "请帮我播放音乐吧", "QQ音乐，播放", "接着放"]),
+    ("pause", ["暂停音乐", "停止播放", "QQ音乐停一下", "暂停播放", "音乐停止播放"]),
+    ("next_track", ["下一首", "下首歌", "切歌", "换一首", "换首歌", "QQ音乐下一曲", "播放下一首"]),
+    ("previous_track", ["上一首", "上首歌", "QQ音乐上一曲", "回到上一首", "播放上一首歌"]),
+])
+def test_music_transport(action, phrases):
+    names = {"qq音乐": "QQMusic", "音乐": "QQMusic", "苹果音乐": "Music.app"}
+    for phrase in phrases:
+        assert instant.app_action(phrase, names) == instant.Intent("app", text=f"{action} QQMusic"), phrase
+    assert instant.app_action("苹果音乐下一首", names).text == "next_track Music.app"
+    for phrase in ["别播放音乐", "不要切歌", "上一首是什么", "暂停下载", "下一首然后退出", "播放音乐了吗", "换一首歌吗"]:
+        assert instant.app_action(phrase, names) is None
+    assert instant.app_action("换首歌", {}) is None

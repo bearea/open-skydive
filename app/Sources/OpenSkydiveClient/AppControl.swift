@@ -5,6 +5,11 @@ import OpenSkydiveCore
 extension Executor {
     static let appShortcut = ["quit": "q", "close": "w", "minimize": "m", "hide": "h"]
 
+    static let trackLabels = [
+        "next_track": ["下一首", "下一曲", "Next Track", "Next Song"],
+        "previous_track": ["上一首", "上一曲", "Previous Track", "Previous Song"]
+    ]
+
     static func isPlaybackBar(_ label: String) -> Bool {
         ["播放控制栏", "播放控制", "Playback Controls", "Player Controls"].contains(label)
     }
@@ -28,8 +33,21 @@ extension Executor {
         guard isTargetApp(path) else { return failure("off_target_app") }
         if mode == .dryRun { return ExecOutcome(ok: true, via: "dry-run") }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        let matches = NSWorkspace.shared.runningApplications.filter {
-            $0.bundleURL?.resolvingSymlinksInPath() == url && !$0.isTerminated
+        func runningInstances() -> [NSRunningApplication] {
+            NSWorkspace.shared.runningApplications.filter {
+                $0.bundleURL?.resolvingSymlinksInPath() == url && !$0.isTerminated
+            }
+        }
+        var matches = runningInstances()
+        if matches.isEmpty, action == "play", name == "QQMusic" {
+            if let error = performOpen(.app(path: path), mode == .drive) { return failure(error) }
+            matches = runningInstances()
+            for _ in 0..<20 {
+                if let instance = matches.first, instance.isFinishedLaunching,
+                   AXNode.application(pid: instance.processIdentifier).node(kAXMenuBarAttribute) != nil { break }
+                Thread.sleep(forTimeInterval: 0.1)
+                matches = runningInstances()
+            }
         }
         guard matches.count <= 1 else { return failure("ambiguous_instance") }
         guard let app = matches.first else {
@@ -52,14 +70,20 @@ extension Executor {
                 try postAll(events, to: .process(app.processIdentifier))
                 return ExecOutcome(ok: true, via: "pid-events", planned: events)
             } catch { return failure("app_action_refused") }
-        case "pause":
+        case "pause", "play", "next_track", "previous_track":
             // Prefer the player's explicit menu item to a play/pause toggle.
             if let menuBar = root.node(kAXMenuBarAttribute),
                let playback = menuBar.children.first(where: { Self.isPlaybackBar($0.title) }),
                let menu = playback.children.first(where: { $0.role == kAXMenuRole }) {
+                if let labels = Self.trackLabels[action] {
+                    let matches = menu.children.filter { $0.role == kAXMenuItemRole && labels.contains($0.title) }
+                    guard matches.count == 1, let item = matches.first, item.enabled,
+                          item.perform(kAXPressAction) else { return failure("track_unavailable") }
+                    return ExecOutcome(ok: true, via: "playback-menu")
+                }
                 let items = menu.children.filter { $0.role == kAXMenuItemRole && Self.playingState($0.title) != nil }
                 if items.count == 1, let item = items.first, item.enabled {
-                    if Self.playingState(item.title) == false { return ExecOutcome(ok: true, via: "noop") }
+                    if Self.playingState(item.title) == (action == "play") { return ExecOutcome(ok: true, via: "noop") }
                     if item.perform(kAXPressAction) { return ExecOutcome(ok: true, via: "playback-menu") }
                 }
             }
@@ -68,6 +92,12 @@ extension Executor {
             }
             guard bars.count == 1 else { return failure("playback_bar_unavailable") }
             let buttons = bars[0].children.filter { $0.role == kAXButtonRole }
+            if let labels = Self.trackLabels[action] {
+                let matches = buttons.filter { labels.contains($0.title) || labels.contains($0.label) }
+                guard matches.count == 1, let button = matches.first, button.enabled,
+                      button.perform(kAXPressAction) else { return failure("track_unavailable") }
+                return ExecOutcome(ok: true, via: "playback-button")
+            }
             let states = buttons.compactMap { button -> (AXNode, Bool)? in
                 let labels = [button.title, button.label, button.value ?? "", button.string(kAXHelpAttribute) ?? ""]
                 let values = Set(labels.compactMap(Self.playingState))
@@ -77,7 +107,7 @@ extension Executor {
             guard states.count == 1 else {
                 return failure("playback_state_unknown")
             }
-            if !states[0].1 { return ExecOutcome(ok: true, via: "noop") }
+            if states[0].1 == (action == "play") { return ExecOutcome(ok: true, via: "noop") }
             ok = states[0].0.perform(kAXPressAction)
         case "activate", "restore":
             if app.isHidden { _ = app.unhide() }

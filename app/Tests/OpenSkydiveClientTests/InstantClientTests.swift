@@ -185,7 +185,7 @@ import Testing
 
 @Test func namedAppShortcutsDoNotConfuseCloseAndQuit() {
     #expect(Executor.appShortcut == ["quit": "q", "close": "w", "minimize": "m", "hide": "h"])
-    for verb in ["quit", "close", "minimize", "hide", "activate", "restore", "pause"] {
+    for verb in ["quit", "close", "minimize", "hide", "activate", "restore", "pause", "play", "next_track", "previous_track"] {
         let command = Command.app(action: verb, target: "QQMusic")
         #expect(CommandParser.parse("app \"\(verb) QQMusic\"")?.command == command)
         #expect(command.isMutating)

@@ -163,16 +163,43 @@ _ACTIONS = {
 _ACTION = "|".join(sorted(_ACTIONS, key=len, reverse=True))
 
 
+_MEDIA = {
+    "pause": r"停止播放|暂停播放|暂停|停止|停一下|停下来|停掉|停了|先停一下",
+    "play": r"继续播放|恢复播放|开始播放|重新播放|播放|放|继续放|接着放|接着播放|放起来|继续听|听",
+    "next_track": r"(?:播放|切到|跳到|切换到|换到)?下(?:一|1)?(?:首|曲)(?:歌)?|换(?:一|1)?首(?:歌)?|切歌",
+    "previous_track": r"(?:播放|切到|跳到|切换到|回到)?上(?:一|1)?(?:首|曲)(?:歌)?",
+}
+
+
+def _media_action(text, names):
+    """Only accept complete transport requests. Never interpret a song title as a command."""
+    text = text.removesuffix("吧")
+    default = names.get("qq音乐") or names.get("qqmusic")
+    for action, pattern in _MEDIA.items():
+        verb = rf"(?:{pattern})(?:一下)?"
+        if re.fullmatch(verb, text) and text not in {"放", "听", "停止", "停了", "停一下", "暂停"}:
+            return Intent("app", text=f"{action} {default}") if default else None
+        for expr in (rf"(?:把|将|用|让)?(.+?),?(?:的)?{verb}", rf"{verb}(.+)"):
+            if m := re.fullmatch(expr, text):
+                target = names.get(m[1])
+                if target:
+                    return Intent("app", text=f"{action} {target}")
+    if re.fullmatch(r"(?:我想)?(?:放|播放|来|听|继续放|继续听|接着放|继续播放)(?:点|一首|首|一段|一下)?(?:歌|音乐|歌曲)", text):
+        return Intent("app", text=f"play {default}") if default else None
+    if m := re.fullmatch(r"(?:用|让|在)?(.+?),?(?:放首歌|放歌|播放音乐|播放歌曲|放音乐|继续放歌|暂停音乐|停止音乐)", text):
+        if target := names.get(m[1]):
+            action = "pause" if text.endswith(("暂停音乐", "停止音乐")) else "play"
+            return Intent("app", text=f"{action} {target}")
+    return None
+
+
 def app_action(text: str, names: dict[str, str]) -> Intent | None:
     if not names or len(text) > 240 or len(text.splitlines()) != 1:
         return None
     s = unicodedata.normalize("NFKC", text).lower().strip().rstrip("。.! ")
     compact = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", "".join(s.split()))
-    pause = r"(?:停止播放|暂停播放|暂停|停止|停一下)(?:一下)?"
-    if m := (re.fullmatch(rf"(?:把|将)?(.+?),?(?:的)?{pause}", compact)
-             or re.fullmatch(rf"{pause}(.+)", compact)):
-        if target := names.get(m[1]):
-            return Intent("app", text=f"pause {target}")
+    if media := _media_action(compact, names):
+        return media
     if m := re.fullmatch(rf"({_ACTION})(?:一下)?(.+)", compact):
         action, name = _ACTIONS[m[1]], m[2]
     elif m := re.fullmatch(rf"(?:把|将)?(.+?)({_ACTION})", compact):
