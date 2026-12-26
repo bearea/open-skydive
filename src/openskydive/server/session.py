@@ -951,6 +951,39 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
+    async def local_plan(self, t):
+        from .local_planner import LocalProvider, prepare
+
+        prepared = prepare(t.title, self.app_names)
+        if not prepared:
+            raise instant.InstantError("未匹配到明确的应用操作，请补充指令")
+        b = self.brain(decider="local", model=NoModel())
+        provider = LocalProvider(prepared, b.executor)
+        b.provider = provider
+        b.cfg.max_turns = 1
+        b.cfg.verify_done = False
+        b.cfg.replan_check = False
+        self.tasks.note("Qwen3-0.6B Planner · 本地预览", t.id)
+        self.planning = b
+        try:
+            result = await b.run(t.title)
+        finally:
+            self.planning = None
+        if result.status == "error":
+            raise instant.InstantError("本地 Qwen 规划失败，请检查模型和运行环境")
+        if not provider.lines:
+            raise instant.InstantError("无法确定完整的操作计划，请补充指令")
+        if (result.status != "done" or b.executor.preview_queue
+                or any(m.extra.get("error") or m.extra.get("verdict") == "deny" for m in b.timings)):
+            raise instant.InstantError("未能完成全部预览步骤")
+        self.tasks.note(" → ".join(provider.lines), t.id)
+
+    async def finish_preview(self, t):
+        self.tasks.done(t.id)
+        self.current = None
+        await self.publish_tasks()
+        await self.label("Listening")
+
     async def run_instant(self, t, intent, decider=None):
         """All routes, including optional BGE previews, go through the same
         safety gate, mode checks and client acknowledgements. No VL call."""
@@ -967,7 +1000,8 @@ class Session:
                     if self.mode != "dry-run":
                         raise instant.InstantError("预览模式已更改，已取消")
                     if not intent:
-                        raise instant.InstantError("未匹配到明确的单个应用操作，请补充指令")
+                        await self.local_plan(t)
+                        return await self.finish_preview(t)
                     self.tasks.note(f"本地网站预览 · {intent.text}" if intent.kind == "website"
                                     else f"{intent.source or 'BGE'} 预览 · {intent.kind} {intent.text}", t.id)
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
@@ -1011,10 +1045,7 @@ class Session:
             await self.emit("error", code="timeout", message=message)
         except Exception as exc:
             await self.task_crashed(t, exc)
-        self.tasks.done(t.id)
-        self.current = None
-        await self.publish_tasks()
-        await self.label("Listening")
+        await self.finish_preview(t)
 
     # ------------------------------------------------------------- live mode
     async def live_start(self, provider=None):

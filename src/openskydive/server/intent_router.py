@@ -2,7 +2,7 @@
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import lru_cache
 
 from ..instant import Intent
@@ -140,28 +140,11 @@ def website(text):
 
 
 def warmup():
-    from .text_intent import MODEL, classifier
+    from .local_planner import MODEL, planner
 
     if (MODEL / "model.safetensors").is_file():
         router()
-        classifier()
-
-
-def fallback(guess, masked, text):
-    from .text_intent import classifier
-
-    if guess.action == "other" or guess.score < 0.80:
-        return None
-    if guess.action == "restore" and "最小化" in masked and not re.search("恢复|还原|从", masked):
-        return None
-    try:
-        action = classifier().predict(masked)
-    except (ImportError, OSError, ValueError, RuntimeError):
-        return None
-    if action != guess.action:
-        return None
-    intent = guess.guarded(text)
-    return replace(intent, source="Qwen3-0.6B") if intent else None
+        planner()
 
 
 def preview(text, names):
@@ -174,7 +157,7 @@ def preview(text, names):
             return None
         if guess.confident:
             return guess.intent(text)
-        return fallback(guess, pair[0], text)
+        return None
     if re.search(r"浏览器|官网|网站|管理后台|chrome|访问|https?://", text, re.I):
         return website(text)
     return None

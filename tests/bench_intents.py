@@ -56,10 +56,12 @@ async def main():
     # The semantic worker serializes preview calls. Attribute each inference
     # to its session's own catalog, even if multiple clients send the same text.
     timing_by_catalog = {}
-    if "--baseline" in sys.argv:
-        ir.fallback = lambda *args: None
-    else:
-        from openskydive.server.text_intent import classifier
+    # Historical benchmark: preserve the old single-action verifier without
+    # invoking the new planner or counting multi-step support as a failure.
+    from openskydive.server import local_planner
+    local_planner.prepare = lambda *args: None
+    if "--baseline" not in sys.argv:
+        from legacy_intent import classifier, fallback
         before = time.perf_counter()
         model = await loop.run_in_executor(ir.worker, classifier)
         print("qwen init", time.perf_counter()-before, mx.get_active_memory(), file=sys.stderr)
@@ -70,7 +72,13 @@ async def main():
         def measured_preview(text, catalog):
             nonlocal current
             current = timing_by_catalog[id(catalog)]
-            return preview(text, catalog)
+            pair = ir.extract(text, catalog)
+            if pair is None:
+                return preview(text, catalog)
+            guess = ir.router().rank(*pair)
+            if "还原" in pair[0] and guess.action != "restore":
+                return None
+            return guess.intent(text) if guess.confident else fallback(guess, pair[0], text)
 
         ir.preview = measured_preview
 

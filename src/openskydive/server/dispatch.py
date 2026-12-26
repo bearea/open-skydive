@@ -155,9 +155,16 @@ class WireSink(Executor):
         self.calculator = False
         self.navigation = None
         self.app_action = None
+        self.preview_queue = None
 
     async def execute(self, cmd, frame):
         s = self.s
+        if self.preview_queue is not None and cmd.verb != "done":
+            if (s.mode != "dry-run" or "app.control" not in s.capabilities
+                    or not self.preview_queue or self.preview_queue.pop(0) != cmd.raw):
+                return ExecResult(cmd, error="not_requested")
+            if cmd.verb == "app":
+                self.app_action = cmd.args["text"]
         if cmd.verb == "app" and (cmd.args["text"] != self.app_action or "app.control" not in s.capabilities):
             return ExecResult(cmd, error="not_requested")
         if self.scripted and not s.scripted_ok(s.mode):

@@ -1,7 +1,8 @@
 """Offline, single-token intent classification for ambiguous app previews."""
+from dataclasses import replace
 from functools import lru_cache
 
-from .bge import MODEL as BGE_MODEL
+from openskydive.server.bge import MODEL as BGE_MODEL
 
 MODEL = BGE_MODEL.parent / "Qwen3-0.6B-4bit"
 LABELS = dict(A="open", B="activate", C="hide", D="restore", E="minimize", F="close", G="quit")
@@ -68,3 +69,20 @@ class Classifier:
 @lru_cache(maxsize=1)
 def classifier():
     return Classifier()
+
+
+def fallback(guess, masked, text):
+    from legacy_intent import classifier
+
+    if guess.action == "other" or guess.score < 0.80:
+        return None
+    if guess.action == "restore" and "最小化" in masked and not re.search("恢复|还原|从", masked):
+        return None
+    try:
+        action = classifier().predict(masked)
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return None
+    if action != guess.action:
+        return None
+    intent = guess.guarded(text)
+    return replace(intent, source="Qwen3-0.6B") if intent else None
