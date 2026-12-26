@@ -18,12 +18,19 @@ import SwiftUI
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+private final class MenuPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override func resignKey() {
+        super.resignKey()
+        orderOut(nil)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.shared
     let runtime = LocalRuntime()
     var purpleObserver:AnyCancellable?
     var statusItem: NSStatusItem?
-    let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
@@ -68,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let u = UpdateController(state: state)
         u.changed = { [weak self] in self?.refreshUpdateItem() }
         state.openUpdate = { [weak self, weak u] in
-            self?.popover.performClose(nil)
+            self?.commandPanel?.orderOut(nil)
             u?.menuAction()
         }
         updates = u
@@ -81,11 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.setAccessibilityLabel("OpenSkydive")
         statusItem = item
-
-        popover.behavior = .transient
-        popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: PopoverView(
-            state: state, openSettings: { [weak self] in self?.show("settings") }, openHistory: { [weak self] in self?.show("history") }))
 
         runtime.prepare(state)
         state.overlay.model.visible = false
@@ -129,15 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
-    /// The command box: the popover under the menu-bar icon when the icon is
-    /// on screen and clear of the notch, else a floating window (CommandBox).
     func openCommandBox() {
-        NSApp.activate(ignoringOtherApps: true)
-        if commandBoxPresentation == .popover, let b = statusItem?.button {
-            commandPanel?.close()
-            if !popover.isShown { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
-            return
-        }
         showCommandPanel()
     }
 
@@ -156,34 +150,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                        screen: screen?.frame, notch: notch)
     }
 
+    // NSPopover can anchor on the wrong display when menu bars have different
+    // global Y coordinates. Position a keyable panel in the clicked screen's space.
     func showCommandPanel() {
-        popover.performClose(nil)
-        if let p = commandPanel {
-            p.makeKeyAndOrderFront(nil)
-            return
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else { return }
+        let area = screen.visibleFrame.insetBy(dx: 10, dy: 10)
+        let size = NSSize(width: min(460, area.width), height: min(580, area.height))
+        let center = pointer.y >= area.maxY ? pointer.x : area.midX
+        let x = min(max(area.minX, center - size.width / 2), area.maxX - size.width)
+        let rect = NSRect(x: x.rounded(), y: area.maxY - size.height, width: size.width, height: size.height)
+        let panel: NSPanel
+        if let current = commandPanel {
+            panel = current
+        } else {
+            panel = MenuPanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.level = .popUpMenu
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            panel.setAccessibilityLabel("Local Skydive")
+            let view = PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
+                                   openHistory: { [weak self] in self?.show("history") })
+                .background(P.surface).clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
+            let host = NSHostingView(rootView: view)
+            host.sizingOptions = []
+            panel.contentView = host
+            commandPanel = panel
         }
-        let host = NSHostingController(rootView: PopoverView(
-            state: state, openSettings: { [weak self] in self?.show("settings") },
-            openHistory: { [weak self] in self?.show("history") }).background(P.surface))
-        let p = NSPanel(contentViewController: host)
-        p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "OpenSkydive"
-        p.titleVisibility = .hidden
-        p.titlebarAppearsTransparent = true
-        p.level = .floating
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        p.setAccessibilityLabel("OpenSkydive command box")
-        if let screen = NSScreen.main {
-            p.setFrameOrigin(CommandBox.floatingOrigin(size: p.frame.size, visibleFrame: screen.visibleFrame))
-        }
-        commandPanel = p
-        p.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.setFrame(rect, display: true)
+        panel.makeKeyAndOrderFront(nil)
     }
 
-    /// Talk (hold), open the command box, and the optional extra stop
-    /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
         hotkey = nil
         stopHotkey = nil
@@ -256,11 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func togglePopover() {
         guard let b = statusItem?.button else { return }
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) {
-            popover.performClose(nil)
+            commandPanel?.orderOut(nil)
             statusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
             return
         }
-        if popover.isShown { popover.performClose(nil) } else { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
+        if commandPanel?.isVisible == true { commandPanel?.orderOut(nil) } else { showCommandPanel() }
     }
 
     /// Right-click (or Control-click) on the menu-bar icon.
@@ -297,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func show(_ name: String) {
-        popover.performClose(nil)
+        commandPanel?.orderOut(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)

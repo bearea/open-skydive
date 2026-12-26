@@ -15,7 +15,6 @@ struct PopoverView: View {
     }
 
     var body: some View {
-        let visible = NSScreen.main?.visibleFrame.size ?? CGSize(width: 800, height: 800)
         VStack(spacing: 0) {
             header.padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
@@ -35,7 +34,7 @@ struct PopoverView: View {
             Divider()
             footer.padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .frame(width: min(460, visible.width - 32), height: min(580, visible.height - 64))
+        .frame(idealWidth: 460, maxWidth: .infinity, idealHeight: 580, maxHeight: .infinity)
         .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
     }
 
