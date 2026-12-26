@@ -181,6 +181,13 @@ def ws_logger() -> logging.Logger:
 async def serve(host, port, cfg):
     from ..audio.local_speech import CAPTION_MODELS, preload
 
+    from ..audio import doubao
+
+    if cfg.stt == doubao.SPEC:
+        try:
+            doubao.gateway.start()
+        except (OSError, ValueError, KeyError):
+            ws_logger().warning("Doubao unavailable. Using local speech fallback.")
     if cfg.stt in CAPTION_MODELS:
         preload(cfg.stt)
     hub = Hub(cfg)

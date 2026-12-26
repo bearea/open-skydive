@@ -15,6 +15,7 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
+from ..audio import doubao
 from ..audio.local_speech import CAPTION_MODELS, QWEN_ASR, LocalTranscription
 from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
@@ -194,6 +195,7 @@ class Session:
         self.capture = None
         self.transcription = None
         self.voice_job = None
+        self.doubao_stream = None
         self.caption = None
         self.caption_at = 0
         self.utterance_id = 0
@@ -388,6 +390,20 @@ class Session:
                 self.audio_overflow = True
                 return
             self.audio.extend(payload)
+            if self.cfg.stt == doubao.SPEC:
+                if self.doubao_stream is not None:
+                    if not self.doubao_stream.task.done():
+                        self.doubao_stream.queue.put_nowait(payload)
+                elif heard_speech(payload, 24000):
+                    utterance = self.utterance_id
+
+                    async def preview(text):
+                        if self.utterance_id == utterance:
+                            await self.emit("live.transcript", role="user", text=text, final=False)
+
+                    self.doubao_stream = doubao.Stream(preview)
+                    self.doubao_stream.queue.put_nowait(bytes(self.audio))
+                return
             if (self.cfg.stt in CAPTION_MODELS and len(self.audio) - self.caption_at >= 30720
                     and (self.caption is None or self.caption.done())):
                 self.caption_at = len(self.audio)
@@ -448,6 +464,11 @@ class Session:
                 added = sorted(installed - previous)
                 self.recent_installs = tuple(added + [n for n in self.recent_installs if n in installed])[:12]
 
+    async def cancel_doubao(self):
+        if self.doubao_stream is not None:
+            stream, self.doubao_stream = self.doubao_stream, None
+            await stream.cancel()
+
     def command_stt(self, partial=""):
         stt = make_stt(self.cfg.stt, self.cfg)
         if self.cfg.stt == QWEN_ASR and isinstance(stt, LocalTranscription) and self.app_names:
@@ -471,17 +492,30 @@ class Session:
         except Exception:
             return
 
-    async def listen(self, pcm, partial=""):
+    async def listen(self, pcm, partial="", stream=None):
         try:
             # Silence is never transcribed (nor sent to a cloud speech service).
-            text = await self.command_stt(partial).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
+            if self.cfg.stt == doubao.SPEC:
+                text = ""
+                if stream is not None:
+                    try:
+                        text = await stream.finish()
+                    except Exception:
+                        # Never resend audio or execute partial captions. Only this
+                        # utterance falls back to the installed offline model.
+                        from .speech_vocab import vocabulary
+                        local = LocalTranscription(QWEN_ASR, self.cfg.stt_language)
+                        local.hotwords = vocabulary(self.app_names)
+                        text = await local.transcribe(pcm, 24000)
+            else:
+                text = await self.command_stt(partial).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
-            if self.cfg.stt in CAPTION_MODELS:
+            if self.cfg.stt in CAPTION_MODELS or self.cfg.stt == doubao.SPEC:
                 if re.fullmatch(r"[嗯呃啊唔哦哎呀\s。，、！!,.？?]+", text):
                     await self.emit("live.transcript", role="user", text="", final=True)
                     return
@@ -537,6 +571,7 @@ class Session:
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
             case "input.audio.cancel":
+                await self.cancel_doubao()
                 self.partial_speech = ""
                 self.utterance_id += 1
                 self.caption_at = 0
@@ -554,6 +589,7 @@ class Session:
                 self.caption_at = 0
                 self.utterance_id += 1
                 if self.audio_overflow:
+                    await self.cancel_doubao()
                     self.audio_overflow = False
                     self.audio.clear()
                     await self.emit(
@@ -565,6 +601,7 @@ class Session:
                     return
                 if self.transcription and not self.transcription.done():
                     self.audio.clear()
+                    await self.cancel_doubao()
                     await self.emit("error", code="busy", message="上一句仍在转写，请稍后重说。")
                     return
                 if not self.audio:
@@ -572,7 +609,8 @@ class Session:
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), partial))
+                stream, self.doubao_stream = self.doubao_stream, None
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), partial, stream))
                 self.audio.clear()
             case "input.text.append":
                 if self.turn_busy() or (self.transcription and not self.transcription.done()):
@@ -1219,6 +1257,7 @@ class Session:
 
     async def stop(self, notify=True):
         self.stopping = True
+        await self.cancel_doubao()
         self.audio.clear()
         self.audio_overflow = False
         if self.live is not None:

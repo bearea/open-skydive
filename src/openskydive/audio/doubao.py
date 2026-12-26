@@ -1,0 +1,182 @@
+"""Doubao IME streaming ASR, adapted from Scribe's live_bridge.py.
+
+The Brain owns the gateway. Only speech starts a remote session. No local
+listening port, recorded audio files, IME process or external checkout needed.
+"""
+
+import asyncio
+import ctypes as ct
+import ctypes.util
+import json
+import time
+import uuid
+from pathlib import Path
+from urllib.parse import urlencode
+
+from websockets.asyncio.client import connect
+
+from .doubao_protocol import HOST, parse, request
+
+SPEC = "doubao:ime"
+STATE = Path.home() / "Library/Application Support/Local Skydive/Doubao"
+
+
+class Gateway:
+    lib = None
+
+    def start(self):
+        if self.lib is not None:
+            return
+        bundled = Path(__file__).with_name("libopus.0.dylib")
+        path = bundled if bundled.exists() else ct.util.find_library("opus") or "/opt/homebrew/lib/libopus.dylib"
+        lib = ct.CDLL(str(path))
+        lib.opus_encoder_create.argtypes = [ct.c_int, ct.c_int, ct.c_int, ct.POINTER(ct.c_int)]
+        lib.opus_encoder_create.restype = ct.c_void_p
+        lib.opus_encode.argtypes = [ct.c_void_p, ct.c_char_p, ct.c_int, ct.c_char_p, ct.c_int]
+        lib.opus_encoder_destroy.argtypes = [ct.c_void_p]
+        cfg = json.loads((STATE / "mac-settings.json").read_text())
+        identity = json.loads((STATE / "mac-identity.json").read_text())
+        self.device = identity["device_id"]
+        self.token = cfg["app_key"]
+        self.rate = cfg["cell_compress_rate"]
+        self.lib = lib
+
+    def session(self):
+        return {
+            "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": 16000},
+            "enable_punctuation": True,
+            "enable_speech_rejection": False,
+            "extra": {
+                "app_name": "cn.bearea.openskydive.local",
+                "did": self.device,
+                "aid": "685343",
+                "cell_compress_rate": self.rate,
+                "enable_asr_twopass": True,
+                "enable_asr_threepass": True,
+                "enable_text_post_process": True,
+                "asr_text_post_process_type": "last_post_process",
+                "input_mode": "tool",
+                "disable_user_words": True,
+            },
+        }
+
+
+gateway = Gateway()
+
+
+def convert(pcm):
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype="<i2")
+    return np.interp(np.arange(0, len(samples), 1.5), np.arange(len(samples)), samples).astype("<i2").tobytes()
+
+
+async def receive(ws):
+    raw = await ws.recv()
+    if isinstance(raw, str):
+        return json.loads(raw)
+    fields = parse(raw)
+    return {key: fields[n].decode() for n, key in [(4, "event"), (7, "result")] if n in fields}
+
+
+class Stream:
+    def __init__(self, preview):
+        self.queue = asyncio.Queue()
+        self.preview = preview
+        self.task = asyncio.create_task(self.run())
+
+    async def send(self, ws, rid):
+        lib = gateway.lib
+        err = ct.c_int()
+        encoder = lib.opus_encoder_create(16000, 1, 2049, ct.byref(err))
+        if not encoder or err.value:
+            raise RuntimeError("Opus encoder unavailable")
+        output = ct.create_string_buffer(4096)
+        start = int(time.time() * 1000)
+        index = 0
+
+        async def audio(frame, last):
+            nonlocal index
+            size = lib.opus_encode(encoder, frame, 320, output, len(output))
+            if size <= 0:
+                raise RuntimeError("Opus encoding failed")
+            extra = {"finish_audio": True, "force_twopass": True} if last else {}
+            await ws.send(
+                request(
+                    "TaskRequest",
+                    "",
+                    rid,
+                    {"extra": extra, "timestamp_ms": start + index * 20},
+                    output.raw[:size],
+                    9 if last else 1 if index == 0 else 3,
+                )
+            )
+            index += 1
+
+        try:
+            pending = bytearray()
+            while (chunk := await self.queue.get()) is not None:
+                pending.extend(chunk)
+                # Carry partial frames across arbitrary microphone buffer boundaries.
+                while len(pending) >= 960:
+                    await audio(convert(bytes(pending[:960])), False)
+                    del pending[:960]
+            await audio(convert(bytes(pending).ljust(960, b"\0")), True)
+            await ws.send(request("FinishSession", gateway.token, rid))
+        finally:
+            lib.opus_encoder_destroy(encoder)
+
+    async def results(self, ws):
+        corrected = last = ""
+        while True:
+            event = await receive(ws)
+            if event.get("event") in ("TaskFailed", "SessionFailed"):
+                raise RuntimeError("Doubao recognition failed")
+            for item in json.loads(event.get("result") or "{}").get("results") or []:
+                text = item.get("text", "").strip()
+                if not text:
+                    continue
+                if (item.get("extra") or {}).get("nonstream_result"):
+                    corrected = text
+                if text != last and not corrected:
+                    await self.preview(text)
+                last = text
+            if event.get("event") == "SessionFinished":
+                return corrected or last
+
+    async def run(self):
+        gateway.start()
+        rid = str(uuid.uuid4())
+        query = urlencode({"aid": "685343", "device_id": gateway.device})
+        async with connect(
+            f"wss://{HOST}/ocean/api/v1/ws?{query}",
+            proxy=None,
+            compression=None,
+            user_agent_header="DoubaoIme/1.0.2",
+            open_timeout=4,
+            close_timeout=0.2,
+            additional_headers={"proto-version": "v2", "x-custom-keepalive": "true"},
+        ) as ws:
+            for method, expected, payload in [
+                ("StartTask", "TaskStarted", None),
+                ("StartSession", "SessionStarted", gateway.session()),
+            ]:
+                await ws.send(request(method, gateway.token, rid, payload))
+                if (await asyncio.wait_for(receive(ws), 4)).get("event") != expected:
+                    raise RuntimeError("Doubao initialization failed")
+            sender = asyncio.create_task(self.send(ws, rid))
+            try:
+                result = await self.results(ws)
+                await sender
+                return result
+            finally:
+                sender.cancel()
+                await asyncio.gather(sender, return_exceptions=True)
+
+    async def finish(self):
+        self.queue.put_nowait(None)
+        return await asyncio.wait_for(self.task, 5)
+
+    async def cancel(self):
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
