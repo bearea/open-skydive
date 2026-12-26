@@ -76,6 +76,7 @@ class PhraseCache:
         self.key = None
         self.words = ()
         self.retry_after = 0
+        self.backoff = 1
 
     def current(self):
         with self.lock:
@@ -92,6 +93,8 @@ class PhraseCache:
                     if self.key == key:
                         if not self.retry_after or time.monotonic() < self.retry_after:
                             return self.words
+                    if self.key != key:
+                        self.backoff = 1
                     self.key, self.words = key, ()
                     try:
                         words = read_snapshot(folder, files)
@@ -100,12 +103,14 @@ class PhraseCache:
                     if stamp(folder) == files:
                         self.words = words
                         self.retry_after = 0
+                        self.backoff = 1
                         return words
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass
             # No stale words. A new file stamp bypasses the retry delay.
             self.words = ()
-            self.retry_after = time.monotonic() + 30
+            self.retry_after = time.monotonic() + self.backoff
+            self.backoff = min(30, self.backoff * 2)
             return ()
 
 

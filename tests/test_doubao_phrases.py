@@ -157,3 +157,19 @@ def test_session_sends_native_context(monkeypatch, words):
     else:
         assert "disable_user_words" not in extra
         assert "context" not in extra
+
+
+def test_cold_reader_failure_recovers_on_next_utterance(dictionary, monkeypatch):
+    cache, _, now, _ = dictionary
+    read = p.read_snapshot
+
+    def timeout(*args):
+        raise subprocess.TimeoutExpired("reader", 1.5)
+
+    monkeypatch.setattr(p, "read_snapshot", timeout)
+    assert cache.current() == ()
+    monkeypatch.setattr(p, "read_snapshot", read)
+    now[0] = 0.5
+    assert cache.current() == ()
+    now[0] = 1
+    assert cache.current() == ("初始",)
