@@ -203,3 +203,9 @@ import Testing
     #expect(Executor.playingState("播放/暂停") == nil)
     #expect(Executor.playingState("全部播放") == nil)
 }
+
+@Test func namedChromeTabPrefersMatchingHomepageOverOtherTitles() {
+    #expect(Executor.tabScore("站点首页 · 示例", query: "站点首页") > Executor.tabScore("消息 - 站点首页", query: "站点首页"))
+    #expect(Executor.tabScore("GitLab", query: "gitlab") == 3)
+    #expect(Executor.tabScore("用户文档", query: "gitlab") == 0)
+}

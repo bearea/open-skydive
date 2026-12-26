@@ -911,7 +911,8 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
         }
-        if case .app(_, let name) = command, catalog?.values.contains(name) != true {
+        if case .app(let action, let name) = command,
+           (action == "close_tab" ? !config.commandsOnly : catalog?.values.contains(name) != true) {
             finish(cmd, ExecOutcome(ok: false, error: "unknown_app", via: "none"))
             return
         }

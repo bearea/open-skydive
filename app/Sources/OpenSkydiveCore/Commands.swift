@@ -301,7 +301,7 @@ public enum CommandParser {
             case "app":
                 let parts = text.split(separator: " ", maxSplits: 1)
                 guard parts.count == 2, parts[1].count <= maxOpenChars,
-                      ["quit", "close", "minimize", "hide", "restore", "activate", "pause", "play", "next_track", "previous_track"].contains(String(parts[0])),
+                      ["quit", "close", "minimize", "hide", "restore", "activate", "pause", "play", "next_track", "previous_track", "close_tab"].contains(String(parts[0])),
                       !text.contains("/"), !text.contains(where: { $0.isNewline }) else { return bad("invalid app action") }
                 return ok(.app(action: String(parts[0]), target: String(parts[1])))
             case "open":

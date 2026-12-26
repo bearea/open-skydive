@@ -194,6 +194,26 @@ def app_steps(prepared):
     return steps
 
 
+def close_tab(text):
+    s = "".join(text.split()).rstrip("。！!")
+    s = re.sub(r"^(?:请)?(?:帮我)?(?:把)?", "", s)
+    verb = r"(?:关掉|关闭|关上|关)"
+    match = re.fullmatch(verb + r"(?:到)?(.+)", s) or re.fullmatch(r"(.+?)" + verb, s)
+    if not match:
+        return None
+    target = match[1]
+    title = re.sub(r"^(?:谷歌浏览器|浏览器|chrome)(?:里面|里|中|上)?的?", "", target, flags=re.I)
+    title = re.sub(r"的?(?:标签页|网页|页面)$", "", title)
+    if title == target:
+        return None
+    title = re.sub(r"^(?:刚刚|刚才)(?:打开)?的?", "", title)
+    if re.fullmatch(r"[a-zA-Z]站", title):
+        title = expand_site_name(title)
+    if not title or len(title) < 2 or "/" in title:
+        raise WebsiteNotFound
+    return instant.Intent("app", text="close_tab " + title)
+
+
 def resolve(text, names, calculator=False, previous=None):
     """Return a complete, ordered list of typed tools or nothing. Runs on the MLX worker."""
     from .intent_router import browser_request, preview, website
@@ -205,6 +225,9 @@ def resolve(text, names, calculator=False, previous=None):
     parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)
     if len(parts) > len(SLOTS) or any(not part.strip() for part in parts):
         return None
+    tabs = [close_tab(part) for part in parts]
+    if len(parts) == 1 and tabs[0]:
+        return "Chrome 标签页", [tabs[0]]
     if previous in names.values():
         names = {**names, "刚才那个": previous, "刚才的应用": previous, "它": previous}
     elif re.search(r"刚才那个|刚才的应用|它", parts[0]):
@@ -216,7 +239,7 @@ def resolve(text, names, calculator=False, previous=None):
         if not destination:
             raise WebsiteNotFound
         return "本地网站", [destination]
-    mixed_web = any(browser_request(part) for part in parts)
+    mixed_web = any(tabs) or any(browser_request(part) for part in parts)
     if len(parts) == 1:
         fast = preview(text, names)
         if fast and fast.kind == "website":
@@ -246,9 +269,9 @@ def resolve(text, names, calculator=False, previous=None):
     # can become a URL, arithmetic expression, app identifier or key sequence.
     steps = []
     modeled = False
-    for part in parts:
+    for part, tab in zip(parts, tabs):
         part = re.sub(r"^(?:请|帮我)?先", "", part.strip())
-        intent = instant.calculator(part) if calculator else None
+        intent = tab or (instant.calculator(part) if calculator else None)
         if not intent and re.search("浏览器|chrome|网站|官网|访问|管理后台", part, re.I):
             if not instant.installed_app(part, names):
                 intent = website(part)

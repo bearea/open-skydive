@@ -91,3 +91,23 @@ def test_refresh_deep_links_and_removal(tmp_path):
         assert idx.refresh()
         assert page_for("项目概览", idx.read()) is None
         assert page_for("内部报表", idx.read()).url == entry["url"]
+
+
+def test_close_named_tab_instead_of_browser(monkeypatch):
+    from openskydive.server import local_planner
+    from test_instant import client, send, until, ack
+
+    monkeypatch.setattr(local_planner, "expand_site_name", lambda _: "哔哩哔哩")
+
+    async def run():
+        async with client("background", app_names={"浏览器": "Google Chrome"}, provider="local-commands:qwen3-0.6b",
+                          decider="local") as (ws, session):
+            session.capabilities.update({"app.control", "commands.only"})
+            for text in ("关闭浏览器的哔哩哔哩。", "关闭到浏览器里面的B站。", "关闭 B 站的页面。", "把刚刚哔哩哔哩的页面关闭"):
+                await send(ws, "input.text.append", text=text)
+                cmd = (await asyncio.wait_for(until(ws, "computer.commands"), 3))["cmds"][0]
+                assert cmd["line"] == 'app "close_tab 哔哩哔哩"'
+                await ack(ws, cmd)
+                await until(ws, "task.updated", state="done", title=text)
+
+    asyncio.run(run())

@@ -979,6 +979,12 @@ class Session:
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
         "app_not_running": "应用没有运行",
+        "chrome_tab_not_found": "没找到匹配的 Chrome 标签页",
+        "chrome_tab_ambiguous": "有多个匹配的标签页，请说更完整的页面标题",
+        "chrome_tab_close_unavailable": "无法操作 Chrome 标签页的关闭按钮",
+        "chrome_tab_not_closed": "标签页未关闭，请检查浏览器是否正在等待确认",
+        "chrome_tab_not_selected": "无法确认已选中目标标签页，未操作",
+        "chrome_tab_menu_unavailable": "Chrome 的关闭标签页菜单不可用",
         "no_window": "没有可以操作的窗口",
         "window_unsupported": "该窗口不支持此操作，请检查辅助功能权限",
         "app_action_refused": "应用没有接受操作请求",
