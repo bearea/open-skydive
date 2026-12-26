@@ -141,6 +141,9 @@ class WebsiteNotFound(Exception):
     pass
 
 
+SEPARATOR = r"[,;]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[,;]?|[,;]"
+
+
 def prepare(text, names):
     from .intent_router import pattern, UNSUPPORTED
 
@@ -164,7 +167,7 @@ def prepare(text, names):
         return None
     masked = ''.join(part + SLOTS[i] for i, part in enumerate(pieces[:-1])) + pieces[-1]
     # One explicitly named app per operation. Never truncate a compound request.
-    clauses = re.split(r"[,;]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[,;]?|[,;]", masked)
+    clauses = re.split(SEPARATOR, masked)
     if len(clauses) != len(targets):
         return None
     for i, clause in enumerate(clauses):
@@ -195,9 +198,10 @@ def consistent(action, clause):
     return True
 
 
-def app_steps(prepared):
+def app_steps(prepared, *, prediction=None):
     masked, targets, clauses = prepared
-    prediction = planner().plan(masked, clauses)
+    if prediction is None:
+        prediction = planner().plan(masked, clauses)
     if len(prediction) != 2 * len(targets) or prediction[1::2] != SLOTS[:len(targets)]:
         return None
     steps = []
@@ -246,7 +250,7 @@ def close_tab(text):
     return instant.Intent("app", text="close_tab " + title)
 
 
-def resolve(text, names, calculator=False, previous=None):
+def resolve(text, names, calculator=False, previous=None, *, proposals=None):
     """Return a complete, ordered list of typed tools or nothing. Runs on the MLX worker."""
     from .intent_router import browser_request, preview, repeated_site, website
 
@@ -264,7 +268,7 @@ def resolve(text, names, calculator=False, previous=None):
     parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)
     if len(parts) > len(SLOTS) or any(not part.strip() for part in parts):
         return None
-    tabs = [close_tab(part) for part in parts]
+    tabs = [None if instant.app_action(part, names) else close_tab(part) for part in parts]
     if len(parts) == 1 and tabs[0]:
         return "Chrome 标签页", [tabs[0]]
     if previous in names.values():
@@ -283,6 +287,18 @@ def resolve(text, names, calculator=False, previous=None):
         names = {k: v for k, v in names.items() if k != "它"}
     prepared = None if mixed_web else prepare(text, names)
     if prepared and len(prepared[1]) == len(parts):
+        if proposals and prepared == proposals[0]:
+            _, prediction, guesses = proposals
+            steps = app_steps(prepared, prediction=prediction or "")
+            if steps:
+                return "Qwen3-0.6B Planner", steps
+            if guesses and len(parts) == 1:
+                guess = guesses[0]
+                if (candidate := guess.intent(text)) and consistent(guess.action, prepared[0]):
+                    return "BGE", [candidate]
+            if prediction is None:
+                raise RuntimeError("local planner unavailable")
+            return None
         # Exact commands have already returned from Session.start. Give the
         # local planner first choice on grounded, conversational phrasing.
         unavailable = None

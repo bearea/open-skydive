@@ -36,6 +36,10 @@ def pattern(keys):
     return re.compile("|".join(re.escape(k) for k in sorted(keys, key=len, reverse=True) if k))
 
 
+def normalize_request(masked):
+    return re.sub(r"^(?:麻烦|请)?(?:帮忙|帮我|给我)?", "", masked).rstrip("吧呗")
+
+
 def extract(text, names):
     if not names or not 1 <= len(text) <= 100 or len(text.splitlines()) != 1:
         return None
@@ -52,7 +56,7 @@ def extract(text, names):
         return None
     if re.search(r"应用.*(?:打开|访问|进入|前往)(?!一下|吧|了|$).+", masked):
         return None
-    masked = re.sub(r"^(?:麻烦|请)?(?:帮忙|帮我|给我)?", "", masked).rstrip("吧呗")
+    masked = normalize_request(masked)
     return masked, names[m[0]]
 
 
@@ -115,7 +119,7 @@ def router():
 worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bge")
 
 
-BROWSER = r"(?:谷歌浏览器|浏览器|chrome)(?:里面|里|中|上)?"
+BROWSER = r"(?:谷歌浏览器|浏览器|chrome(?:浏览器)?)(?:里面|里|中|上)?"
 WEB_VERB = r"(?:打开|访问|进入|前往|看看|看一看|查看|看下|看)(?:一下)?"
 PAGE_SUFFIX = r"的?(?:标签页|网页|页面|网站|官网|首页)$"
 

@@ -900,6 +900,12 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
+        if (user and key is None and provider is None and not self.target_app
+                and (mode or self.mode) in ("dry-run", "background")
+                and {"commands.only", "app.control"} <= self.capabilities
+                and self.cfg.provider.startswith("local-commands:")):
+            return self.start_instant(text, instant.Intent("semantic_preview", text=mode or self.mode),
+                                      mode, decider, user=user)
         if "commands.only" in self.capabilities or self.cfg.provider.startswith(("rapid-mlx:", "local-commands:")):
             from .deletion import destructive, system_power
 
@@ -1086,6 +1092,7 @@ class Session:
         stages = asyncio.Queue()
         started = loop.time()
         model_stages = []
+        metrics = None
 
         def report(stage):
             loop.call_soon_threadsafe(stages.put_nowait, stage)
@@ -1095,10 +1102,16 @@ class Session:
         result.add_done_callback(lambda _: stages.put_nowait(None))
         try:
             while (stage := await stages.get()) is not None:
+                if stage.startswith("Brain ") and " · BGE " in stage:
+                    metrics = stage
+                    continue
                 if stage.startswith("Qwen3-0.6B · "):
                     model_stages.append(stage.split(" · ", 1)[1])
                 await self.report_stage(t, stage)
-            if model_stages:
+            if metrics:
+                elapsed = (loop.time() - started) * 1000
+                self.tasks.note(f"{metrics} · 路由总耗时 {elapsed:.1f} ms", t.id)
+            elif model_stages:
                 elapsed = (loop.time() - started) * 1000
                 self.tasks.note(f"Qwen3-0.6B · {'、'.join(model_stages)} · 路由总耗时 {elapsed:.1f} ms", t.id)
             return await result
@@ -1124,6 +1137,12 @@ class Session:
                     from .local_planner import WebsiteNotFound, resolve
 
                     requested = intent.text
+                    if self.cfg.provider.startswith("local-commands:"):
+                        from functools import partial
+                        from .parallel_intent import resolve as parallel_resolve
+                        resolve = partial(parallel_resolve, platform=self.platform, last_scroll=self.last_scroll,
+                                          now=self.clock.now())
+                        await self.report_stage(t, "Brain · BGE · Qwen3-0.6B 并行识别")
                     previous = None
                     if self.last_local_app:
                         target, mode, at = self.last_local_app
@@ -1142,6 +1161,8 @@ class Session:
                             raise UnclearCommand("已收到指令，但没能确定具体操作")
                         raise UnclearCommand(RETRY_COMMAND)
                     source, steps = plan
+                    if steps[0].kind == "notice":
+                        raise UnclearCommand(steps[0].text)
                     self.tasks.note(f"{source} · " + " → ".join(f"{x.kind} {x.text}" for x in steps), t.id)
                 batches = [instant.plan(step, frame.width, frame.height, self.pointer_px(frame)) for step in steps]
                 if "commands.only" in self.capabilities:

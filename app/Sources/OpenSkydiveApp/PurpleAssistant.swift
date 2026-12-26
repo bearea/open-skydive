@@ -264,7 +264,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
         notice = ""
       }
       words = task.title
-      for model in ["BGE", "Qwen3-0.6B"] where progress.hasPrefix(model) && !models.contains(model) {
+      for model in ["BGE", "Qwen3-0.6B"] where progress.contains(model) && !models.contains(model) {
         models.append(model)
       }
       stage = progress

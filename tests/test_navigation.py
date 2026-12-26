@@ -68,7 +68,8 @@ def test_spoken_homepage_never_falls_back_to_app_only(monkeypatch, mode):
                                 await ack(ws, cmd)
                         if event["type"] == "task.updated" and data["title"] == text and data["state"] in ("done", "stopped"):
                             break
-                assert stages[:2] == ["Brain · 正在解析指令", "Brain · 查询浏览器索引"]
+                assert stages[0] == "Brain · 正在解析指令"
+                assert "Brain · 查询浏览器索引" in stages
                 if "未知" in text:
                     assert not lines and data["state"] == "stopped"
                 else:
