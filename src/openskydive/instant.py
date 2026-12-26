@@ -163,11 +163,15 @@ _ACTIONS = {
 _ACTION = "|".join(sorted(_ACTIONS, key=len, reverse=True))
 
 
+_TRACK_PREFIX = r"(?:(?:播放|放|播|切换|切|跳|换|听)(?:一下)?(?:到)?|来)?"
+_TRACK_SUFFIX = r"(?:一|1)?(?:首|曲)(?:歌曲|歌|音乐)?"
+
+
 _MEDIA = {
     "pause": r"停止播放|暂停播放|暂停|停止|停一下|停下来|停掉|停了|先停一下",
     "play": r"继续播放|恢复播放|开始播放|重新播放|播放|放|继续放|接着放|接着播放|放起来|继续听|听",
-    "next_track": r"(?:播放|切到|跳到|切换到|换到)?下(?:一|1)?(?:首|曲)(?:歌)?|换(?:一|1)?首(?:歌)?|切歌",
-    "previous_track": r"(?:播放|切到|跳到|切换到|回到)?上(?:一|1)?(?:首|曲)(?:歌)?",
+    "next_track": rf"{_TRACK_PREFIX}下{_TRACK_SUFFIX}|换(?:一|1)?首(?:歌)?|切歌",
+    "previous_track": rf"(?:切?回到?|{_TRACK_PREFIX})上{_TRACK_SUFFIX}",
 }
 
 

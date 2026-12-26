@@ -642,7 +642,8 @@ def test_app_management_without_model_and_after_new_install(monkeypatch):
                                    ("请把计算器最小化", "minimize Calculator"), ("隐藏计算器", "hide Calculator"),
                                    ("收起计算器", "hide Calculator"), ("QQ音乐停止播放", "pause QQMusic"),
                                    ("暂停音乐", "pause QQMusic"), ("关掉音乐。", "pause QQMusic"),
-                                   ("关闭音乐", "pause QQMusic"), ("帮我把音乐关了", "pause QQMusic"),
+                                   ("放下一首歌。", "next_track QQMusic"), ("放上一首", "previous_track QQMusic"),
+                                   ("换下一首歌。", "next_track QQMusic"), ("关闭音乐", "pause QQMusic"), ("帮我把音乐关了", "pause QQMusic"),
                                    ("关掉正在播放的歌", "pause QQMusic"), ("关闭音乐窗口", "close QQMusic"),
                                    ("关闭 QQ 音乐", "close QQMusic"), ("退出音乐", "quit QQMusic"),
                                    ("恢复计算器", "restore Calculator"), ("切换到计算器", "activate Calculator"),
@@ -685,15 +686,20 @@ def test_teams_alias_targets_installed_client(text):
 @pytest.mark.parametrize("action,phrases", [
     ("play", ["播放音乐", "放首歌", "继续播放", "恢复播放", "放点音乐", "播放 QQ 音乐", "用QQ音乐放首歌", "音乐继续播放", "请帮我播放音乐吧", "QQ音乐，播放", "接着放"]),
     ("pause", ["暂停音乐", "停止播放", "QQ音乐停一下", "暂停播放", "音乐停止播放"]),
-    ("next_track", ["下一首", "下首歌", "切歌", "换一首", "换首歌", "QQ音乐下一曲", "播放下一首"]),
-    ("previous_track", ["上一首", "上首歌", "QQ音乐上一曲", "回到上一首", "播放上一首歌"]),
+    ("next_track", ["下一首", "下首歌", "切歌", "换一首", "换首歌", "QQ音乐下一曲", "播放下一首",
+                    "放下一首歌。", "换下一首歌。", "帮我放下首", "播下1首歌", "切下一曲", "来下一首",
+                    "请用 QQ 音乐放下一首歌曲", "放一下下一首歌", "跳到下一首"]),
+    ("previous_track", ["上一首", "上首歌", "QQ音乐上一曲", "回到上一首", "播放上一首歌",
+                        "放上一首", "放上一首歌。", "放上首歌", "换上一首", "切回上一首", "QQ音乐，放上一曲吧",
+                        "帮我播上一首歌", "听上一首"]),
 ])
 def test_music_transport(action, phrases):
     names = {"qq音乐": "QQMusic", "音乐": "QQMusic", "苹果音乐": "Music.app"}
     for phrase in phrases:
         assert instant.app_action(phrase, names) == instant.Intent("app", text=f"{action} QQMusic"), phrase
     assert instant.app_action("苹果音乐下一首", names).text == "next_track Music.app"
-    for phrase in ["别播放音乐", "不要切歌", "上一首是什么", "暂停下载", "下一首然后退出", "播放音乐了吗", "换一首歌吗"]:
+    for phrase in ["别播放音乐", "不要切歌", "上一首是什么", "暂停下载", "下一首然后退出", "播放音乐了吗", "换一首歌吗",
+                   "不要放下一首歌", "放上一首歌了吗", "放下一首然后退出", "首歌", "放下", "放上一首歌的歌词"]:
         assert instant.app_action(phrase, names) is None
     assert instant.app_action("换首歌", {}) is None
 
