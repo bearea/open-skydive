@@ -1,0 +1,55 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+dest="/Applications/Local Skydive.app"
+mkdir -p .scratch
+stage=$(mktemp -d "$PWD/.scratch/package.XXXXXXXX")
+app="$stage/Local Skydive.app/Contents"
+mkdir -p "$app/MacOS" "$app/Resources"
+cp local_live/LocalSkydive.icns "$app/Resources/LocalSkydive.icns"
+cat >"$app/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>LocalSkydive</string>
+<key>CFBundleIdentifier</key><string>cn.bearea.openskydive.local</string>
+<key>CFBundleName</key><string>Local Skydive</string>
+<key>CFBundleDisplayName</key><string>Local Skydive</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>LocalSkydive</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>LSUIElement</key><false/>
+<key>NSMicrophoneUsageDescription</key><string>听取你的语音操作指令，默认用本机 Whisper 识别。</string>
+</dict></plist>
+PLIST
+swift build --package-path app -c release --product OpenSkydiveApp
+cp app/.build/release/OpenSkydiveApp "$app/MacOS/LocalSkydive"
+runtime="$app/Resources/Runtime"
+mkdir -p "$runtime/local_live"
+cp local_live/native_mlx.py "$runtime/local_live/"
+base=$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')
+cp -cR "$base" "$runtime/python"
+for env in .venv .vision; do
+  mkdir -p "$runtime/$env/bin"
+  cp -cR "$env/lib" "$runtime/$env/"
+  ln -s ../../python/bin/python3.12 "$runtime/$env/bin/python"
+  printf 'include-system-site-packages = false\nversion = 3.12.13\n' > "$runtime/$env/pyvenv.cfg"
+done
+site="$runtime/.venv/lib/python3.12/site-packages"
+rm -f "$site"/__editable__.openskydive-*.pth
+cp -cR src/openskydive "$site/"
+find "$runtime" -name __pycache__ -type d -prune -exec rm -rf {} +
+export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1
+"$runtime/.venv/bin/python" -IB -m openskydive.cli serve --help >/dev/null
+"$runtime/.vision/bin/python" -c 'import mlx_vlm'
+codesign --force --sign - "$app/.."
+codesign --verify --strict "$app/.."
+if [[ "${STAGE_ONLY:-0}" == 1 ]]; then
+  echo "$stage" >.scratch/native-stage
+  exit 0
+fi
+if [[ -e "$dest" ]]; then
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist")" = cn.bearea.openskydive.local ]] || exit 1
+  mv "$dest" "$stage/previous"
+fi
+mv "$stage/Local Skydive.app" "$dest"
