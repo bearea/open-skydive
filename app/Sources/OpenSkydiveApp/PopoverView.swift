@@ -342,7 +342,7 @@ struct PopoverView: View {
             }
             ForEach(state.recent) { t in
                 HStack(spacing: 8) {
-                    StepGlyph(status: t.landed ? .done : .failed)
+                    StepGlyph(status: t.glyph)
                     Text(t.title).font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Text(formatDuration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
@@ -350,13 +350,13 @@ struct PopoverView: View {
                 }
                 .frame(minHeight: 26)
                 .accessibilityElement(children: .combine)
-                if !t.steps.isEmpty || !t.notes.isEmpty {
-                    DisclosureGroup(t.landed ? "执行详情" : "查看停止原因和步骤") {
+                if !t.steps.isEmpty || !t.details.isEmpty {
+                    DisclosureGroup(t.landed || t.checkingPause ? "执行详情" : "查看停止原因和步骤") {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(t.steps) { step in
                                 stepRow(step, time: Date.timeIntervalSinceReferenceDate)
                             }
-                            ForEach(Array(t.notes.enumerated()), id: \.offset) { _, note in
+                            ForEach(Array(t.details.enumerated()), id: \.offset) { _, note in
                                 Text(note).font(T.callout).foregroundStyle(P.ink2)
                                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                             }

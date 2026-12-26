@@ -6,18 +6,25 @@ import OpenSkydiveCore
 /// A marked string is only a preview. Both release and a committed string are
 /// required, in either order. Invalidating a session also discards late inserts.
 struct NativeCommit {
-    private(set) var released = false
+    static let timeout = 1.5
+    private(set) var releasedAt: TimeInterval?
+    var released: Bool { releasedAt != nil }
+    func expired(at now: TimeInterval) -> Bool {
+        guard let releasedAt else { return false }
+        return now >= releasedAt + Self.timeout
+    }
     private var done = false
     private var final = ""
 
-    mutating func commit(_ text: String) -> String? {
-        guard !done else { return nil }
+    mutating func commit(_ text: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard !done, !expired(at: now) else { return nil }
         final = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return take()
     }
 
-    mutating func release() -> String? {
-        released = true
+    mutating func release(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard !done, !released else { return nil }
+        releasedAt = now
         return take()
     }
 
@@ -65,8 +72,20 @@ final class NativeDoubao {
     private var gate = NativeCommit()
     private var timer: Timer?
     private var optionHeld = false
+    private var sawText = false
+    private var captureStart: TimeInterval?
+    private var triggerTime: TimeInterval?
+    private(set) var microphoneReady = false
+
+    static func timeoutNotice(mic: Bool, text: Bool) -> String {
+        if text { return "豆包未提交最终文字，请再说一次" }
+        return mic ? "豆包未返回文字，请再说一次" : "未检测到豆包录音，请重试"
+    }
+
     private var completion: ((String?, String?) -> Void)?
-    private var deadline = 0.0
+    var transcriptionMs: Double? {
+        gate.releasedAt.map { (ProcessInfo.processInfo.systemUptime - $0) * 1000 }
+    }
 
     private var focused: Bool {
         panel?.isKeyWindow == true && panel?.firstResponder === receiver
@@ -84,7 +103,7 @@ final class NativeDoubao {
         return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &active) == noErr && active != 0
     }
 
-    func start(in panel: NSPanel, preview: @escaping (String) -> Void,
+    func start(in panel: NSPanel, onReady: @escaping () -> Void, preview: @escaping (String) -> Void,
                completion: @escaping (String?, String?) -> Void) {
         self.completion = completion
         guard Self.isSelected, let ime = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first
@@ -109,13 +128,13 @@ final class NativeDoubao {
         receiver.interrupted = { [weak self] in self?.cancel() }
         receiver.changed = { [weak self] text, committed in
             guard let self, self.focused, self.completion != nil, self.optionHeld || self.gate.released else { return }
+            if !text.isEmpty { self.sawText = true }
             preview(text)
             if committed, let result = self.gate.commit(text) { self.submit(result) }
         }
         // Ordering a nonactivating panel can finish on a later AppKit turn.
         // Never send Option until the input client actually owns focus.
         let start = ProcessInfo.processInfo.systemUptime
-        deadline = start + 119
         let watch = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
             guard let self, self.completion != nil else { return }
             let now = ProcessInfo.processInfo.systemUptime
@@ -136,12 +155,23 @@ final class NativeDoubao {
                     self.finish(nil, "豆包正在使用，请稍后重试")
                     return
                 }
+                self.triggerTime = now
                 self.optionHeld = self.postOption(true)
                 if !self.optionHeld { self.finish(nil, "无法启动豆包输入法") }
             } else if !self.focused {
                 self.finish(nil, "输入焦点已切换，已取消")
-            } else if now >= self.deadline {
-                self.finish(nil, self.gate.released ? "没听清，请再说一次" : "录音已超时")
+            } else if self.gate.expired(at: now) {
+                self.finish(nil, Self.timeoutNotice(mic: self.microphoneReady, text: self.sawText))
+            } else if !self.gate.released && now - start >= 119 {
+                self.finish(nil, "录音已超时")
+            } else if self.optionHeld && !self.microphoneReady {
+                // CoreAudio reports activity on the IME process, not the assistant.
+                if #available(macOS 14.2, *) {
+                    guard self.sawText || Self.recording(ime.processIdentifier) else { return }
+                    self.captureStart = now
+                }
+                self.microphoneReady = true
+                onReady()
             }
         }
         timer = watch
@@ -165,7 +195,6 @@ final class NativeDoubao {
         guard completion != nil, !gate.released else { return }
         guard optionHeld else { finish(nil, "录音太短，请再说一次"); return }
         releaseOption()
-        deadline = ProcessInfo.processInfo.systemUptime + 4
         if let text = gate.release() { submit(text) }
     }
 
@@ -182,6 +211,13 @@ final class NativeDoubao {
     private func finish(_ text: String?, _ notice: String?) {
         guard let completion else { return }
         self.completion = nil
+        if let triggerTime {
+            let end = gate.releasedAt ?? ProcessInfo.processInfo.systemUptime
+            let startup = captureStart.map { ($0 - triggerTime) * 1000 } ?? -1
+            let held = captureStart.map { (end - $0) * 1000 } ?? -1
+            NSLog("Native Doubao startup %.0f ms, mic ready to release %.0f ms, text received %d, final %d, wait %.0f ms",
+                  startup, held, sawText ? 1 : 0, text != nil ? 1 : 0, transcriptionMs ?? -1)
+        }
         gate.cancel()
         timer?.invalidate()
         timer = nil

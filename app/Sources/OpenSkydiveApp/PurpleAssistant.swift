@@ -256,23 +256,24 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     words = ""
   }
 
-  func observe(_ task: TaskUpdated) {
+  func observe(_ task: TaskUpdated, run: String, pauseStatus: String?) {
     guard task.startedByUser else { return }
     if let progress = task.progress {
-      if progressID != task.task_id {
+      if progressID != run {
         resetProgress()
-        progressID = task.task_id
+        progressID = run
         notice = ""
       }
       words = task.title
       for model in ["BGE", "Qwen3-0.6B"] where progress.contains(model) && !models.contains(model) {
         models.append(model)
       }
-      stage = progress
-    } else if task.task_id == progressID && ["done", "stopped"].contains(task.state) {
-      stage = task.state == "done" ? (["已完成", "Brain"] + models).joined(separator: " · ") : "已停止"
+      stage = progress == "Brain · 正在解析指令" ? "Brain 识别中" : progress
+    } else if run == progressID && ["done", "stopped"].contains(task.state) {
+      stage = task.state == "done" ? (pauseStatus ?? (["已完成", "Brain"] + models).joined(separator: " · ")) : "已停止"
+      clearResult?.cancel()
       let item = DispatchWorkItem { [weak self] in
-        guard let self, self.progressID == task.task_id else { return }
+        guard let self, self.progressID == run else { return }
         self.resetProgress()
         self.notice = ""
         self.update()
@@ -284,6 +285,12 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     update()
   }
+  func pauseFinished(run: String, status: String?) {
+    guard progressID == run, clearResult != nil, let status else { return }
+    stage = status
+    update()
+  }
+
   static func recordingSubtitle(device: String?, spoken: Bool, detail: String) -> String? {
     guard let device, !device.isEmpty else { return spoken ? detail : nil }
     return spoken ? "\(device) · \(detail)" : "麦克风 · \(device)"
@@ -308,7 +315,9 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     } else if busy {
       detail = app.label == .thinking ? "正在思考" : "正在执行"
     } else if app.transcribing {
-      detail = "正在转写"
+      detail = app.usesNativeDoubao ? "豆包转写中" : "正在转写"
+    } else if app.usesNativeDoubao && mic && !app.nativeMicrophoneReady {
+      detail = "豆包麦克风启动中"
     } else if app.usesNativeDoubao && mic {
       detail = app.controlHeld ? "豆包正在聆听，松开发送" : "豆包正在聆听，点击结束"
     } else if app.controlRelease.isPending {

@@ -15,6 +15,8 @@ struct Step: Identifiable, Codable, Equatable {
     var ok = true
     var via = ""
     var see: Double?, send: Double?, think: Double?, act: Double?, app: Double?, check: Double?
+    var pauseResult: PauseCheck.Result?
+    var pauseCheckMs: Double?
     var waitedMs: Double?  // confirmation wait inside Act
     var totalMs: Double { [see, send, think, act, app, check].compactMap { $0 }.reduce(0, +) }
 }
@@ -31,10 +33,30 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var started: Date
     var ended: Date?
     var mode: String
+    var transcriptionMs: Double?
     var notes: [String] = []
     var steps: [Step] = []
+    var details: [String] {
+        var timings: [String] = []
+        if let ms = transcriptionMs { timings.append(String(format: "豆包转写 %.0f ms", ms)) }
+        let acts = steps.compactMap(\.act)
+        if !acts.isEmpty { timings.append(String(format: "指令执行 %.0f ms", acts.reduce(0, +))) }
+        for step in steps {
+            if let ms = step.pauseCheckMs { timings.append(String(format: "后台确认 %.0f ms", ms)) }
+        }
+        return (timings.isEmpty ? [] : [timings.joined(separator: " · ")]) + notes
+    }
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
-    var landed: Bool { state == "done" }
+    var checkingPause: Bool { steps.contains { $0.pauseResult == .pending } }
+    var pauseStatus: String? {
+        if checkingPause { return "正在确认暂停" }
+        if steps.contains(where: { $0.pauseResult == .unknown }) { return "未能确认暂停，请检查播放器" }
+        if steps.last?.pauseResult == .confirmed { return "音乐已暂停" }
+        if steps.last?.pauseResult == .superseded { return "暂停确认已取消" }
+        return nil
+    }
+    var landed: Bool { state == "done" && !steps.contains { $0.status == .failed || $0.pauseResult == .pending } }
+    var glyph: Step.Status { state == "active" || checkingPause ? .active : landed ? .done : .failed }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.
@@ -79,6 +101,18 @@ enum TaskBook {
     static func record(_ step: Step, session: String?, in tasks: inout [TaskRecord]) {
         guard let i = activeIndex(session: session, in: tasks) else { return }
         if let j = tasks[i].steps.firstIndex(where: { $0.id == step.id }) { tasks[i].steps[j] = step } else { tasks[i].steps.append(step) }
+    }
+
+    static func finishPause(_ result: PauseCheck.Result, ms: Double?, step: inout Step) {
+        step.pauseResult = result
+        step.pauseCheckMs = ms
+        step.ok = result == .confirmed
+        step.status = step.ok ? .done : .failed
+        switch result {
+        case .confirmed: step.text = "音乐已暂停"
+        case .superseded: step.text = "后续播放操作已取消本次确认"
+        default: step.text = "未能确认暂停，请检查播放器"
+        }
     }
 
     /// The step a clock report belongs to: command ids restart with each
@@ -831,6 +865,7 @@ final class AppState: ObservableObject {
             purple.notice=""
             self.retryCount = 0
             self.status = .connected
+            self.pendingTranscription = nil
             self.brainSession = created.session
             self.brainReportsVoiceLocal = created.voice_local
             self.rememberedTaskIDs.removeAll()
@@ -902,8 +937,9 @@ final class AppState: ObservableObject {
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
         s.events.task = { [weak self, weak s] t in
             guard let self, let s, self.session === s else { return }
-            purple.observe(t)
             if t.progress == nil { self.taskUpdated(t) }
+            let run = TaskBook.run(session: self.brainSession, task: t.task_id)
+            purple.observe(t, run: run, pauseStatus: self.tasks.first { $0.run == run }?.pauseStatus)
         }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
@@ -928,9 +964,10 @@ final class AppState: ObservableObject {
     /// `replay`: History's "Replay in Dry-run". The title may have been written
     /// by the model or the Live model, so the brain starts it as a model task
     /// (origin "model") and it never becomes a remembered task or preference.
-    func ask(_ text: String, replay: Bool = false) {
+    func ask(_ text: String, replay: Bool = false, transcriptionMs: Double? = nil) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        pendingTranscription = transcriptionMs.map { (t, $0) }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -1006,6 +1043,7 @@ final class AppState: ObservableObject {
         purple.resetProgress()
         purple.notice = "已停止"
         purple.update()
+        pendingTranscription = nil
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
     }
@@ -1082,6 +1120,8 @@ final class AppState: ObservableObject {
 
     let controlRelease = ControlReleaseDelay()
     private var nativeVoice: NativeDoubao?
+    var nativeMicrophoneReady: Bool { nativeVoice?.microphoneReady == true }
+    private var pendingTranscription: (title: String, ms: Double)?
 
     private func startNativeVoice() {
         guard nativeVoice == nil else { return }
@@ -1093,11 +1133,12 @@ final class AppState: ObservableObject {
         purple.notice = ""
         listening = true
         purple.update()
-        input.start(in: purple.panel, preview: { text in
+        input.start(in: purple.panel, onReady: { purple.update() }, preview: { text in
             purple.words = text
             purple.update()
         }, completion: { [weak self, weak input] text, notice in
             guard let self, self.nativeVoice === input else { return }
+            let ms = input?.transcriptionMs
             self.nativeVoice = nil
             self.controlHeld = false
             self.listening = false
@@ -1106,8 +1147,8 @@ final class AppState: ObservableObject {
             purple.notice = notice ?? ""
             if let text, self.status == .connected, self.current == nil, self.usesNativeDoubao {
                 purple.words = text
-                purple.stage = "Brain · 正在解析指令"
-                self.ask(text)
+                purple.stage = "Brain 识别中"
+                self.ask(text, transcriptionMs: ms)
             }
             purple.update()
         })
@@ -1407,6 +1448,13 @@ final class AppState: ObservableObject {
             voiceReady = true
         }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
+        if t.startedByUser, t.state == "active", let pending = pendingTranscription {
+            pendingTranscription = nil
+            let run = TaskBook.run(session: brainSession, task: t.task_id)
+            if pending.title == t.title, let i = tasks.firstIndex(where: { $0.run == run }) {
+                tasks[i].transcriptionMs = pending.ms
+            }
+        }
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
@@ -1419,7 +1467,25 @@ final class AppState: ObservableObject {
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
+        if out.pauseCheck != nil {
+            s.status = .active
+            s.text = "正在确认暂停"
+            s.pauseResult = .pending
+        }
         TaskBook.record(s, session: brainSession, in: &tasks)
+        guard let check = out.pauseCheck, let i = TaskBook.activeIndex(session: brainSession, in: tasks) else { return }
+        let recordID = tasks[i].id
+        Task { @MainActor [weak self] in
+            let (result, ms) = await check.result.value
+            guard let self, let i = self.tasks.firstIndex(where: { $0.id == recordID }),
+                  let j = self.tasks[i].steps.firstIndex(where: { $0.id == c.cmd_id }) else { return }
+            TaskBook.finishPause(result, ms: ms, step: &self.tasks[i].steps[j])
+            HistoryStore.save(self.tasks)
+            let record = self.tasks[i]
+            if record.state == "done", let run = record.run {
+                purple.pauseFinished(run: run, status: record.pauseStatus)
+            }
+        }
     }
 
     func clock(_ c: ClockReport) {
@@ -1473,7 +1539,14 @@ enum HistoryStore {
     }
     static func load() -> [TaskRecord] {
         guard enabled, let d = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        var history = (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        // A verification interrupted by quitting cannot resume in a new process.
+        for i in history.indices where history[i].checkingPause {
+            for j in history[i].steps.indices where history[i].steps[j].pauseResult == .pending {
+                TaskBook.finishPause(.unknown, ms: nil, step: &history[i].steps[j])
+            }
+        }
+        return history
     }
     static func save(_ t: [TaskRecord]) {
         guard enabled else { return }

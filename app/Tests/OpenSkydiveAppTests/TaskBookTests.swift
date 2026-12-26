@@ -55,3 +55,28 @@ private func step(_ id: String, _ line: String) -> Step {
     let tasks = try JSONDecoder().decode([TaskRecord].self, from: Data(json.utf8))
     #expect(tasks.count == 1 && tasks[0].id == "2" && tasks[0].run == nil && tasks[0].steps.count == 1)
 }
+
+@Test func pauseResultBelongsToItsOwnRecordAndDoesNotBlockNextTask() throws {
+    var tasks: [TaskRecord] = []
+    let t = TaskUpdated(taskID: "1", state: "done", title: "停止播放", origin: "user")
+    TaskBook.update(t, session: "s_a", mode: "background", in: &tasks)
+    tasks[0].transcriptionMs = 214
+    var s = step("1", "pause QQMusic")
+    s.status = .active
+    s.pauseResult = .pending
+    s.act = 40
+    tasks[0].steps = [s]
+    #expect(!tasks[0].landed)
+    #expect(tasks[0].glyph == .active)
+    #expect(TaskBook.activeIndex(session: "s_a", in: tasks) == nil)
+    TaskBook.update(TaskUpdated(taskID: "2", state: "active", title: "打开日历"),
+                    session: "s_a", mode: "background", in: &tasks)
+    TaskBook.finishPause(.confirmed, ms: 1301, step: &tasks[1].steps[0])
+    #expect(tasks[0].pauseStatus == nil)
+    #expect(tasks[1].landed)
+    #expect(tasks[1].details.first == "豆包转写 214 ms · 指令执行 40 ms · 后台确认 1301 ms")
+    let decoded = try JSONDecoder().decode([TaskRecord].self, from: JSONEncoder().encode(tasks))
+    #expect(decoded == tasks)
+    TaskBook.finishPause(.unknown, ms: 1320, step: &tasks[1].steps[0])
+    #expect(!tasks[1].landed && tasks[1].glyph == .failed)
+}

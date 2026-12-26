@@ -153,3 +153,21 @@ import Testing
     #expect(session.release() == nil)
     #expect(session.commit("打开浏览器") == nil)
 }
+
+@Test func nativeTimeoutStartsAtReleaseAndRejectsLateTextEvenBetweenTimerTicks() {
+    var timely = NativeCommit()
+    #expect(!timely.expired(at: 100))
+    #expect(timely.release(now: 100) == nil)
+    #expect(timely.commit("停止播放", now: 101.49) == "停止播放")
+    var late = NativeCommit()
+    #expect(late.release(now: 100) == nil)
+    #expect(late.release(now: 101) == nil)
+    #expect(late.expired(at: 101.5))
+    #expect(late.commit("关闭音乐", now: 101.5) == nil)
+}
+
+@Test func nativeTimeoutSeparatesMissingAudioFromMissingText() {
+    #expect(NativeDoubao.timeoutNotice(mic: false, text: false).contains("未检测到豆包录音"))
+    #expect(NativeDoubao.timeoutNotice(mic: true, text: false).contains("未返回文字"))
+    #expect(NativeDoubao.timeoutNotice(mic: true, text: true).contains("未提交最终文字"))
+}
