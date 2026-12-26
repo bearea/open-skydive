@@ -5,6 +5,23 @@ import OpenSkydiveCore
 extension Executor {
     static let appShortcut = ["quit": "q", "close": "w", "minimize": "m", "hide": "h"]
 
+    // Some apps keep the AX window alive when their last window is closed.
+    // Check only window metadata, and bind the original ID before Cmd-W.
+    static func visibleAppWindows(_ pid: pid_t) -> [CGWindowID: CGRect]? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                     kCGNullWindowID) as? [[String: Any]] else { return nil }
+        var result: [CGWindowID: CGRect] = [:]
+        for row in rows {
+            guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  row[kCGWindowLayer as String] as? Int == 0,
+                  let id = row[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+            result[id] = frame
+        }
+        return result
+    }
+
     static let trackLabels = [
         "next_track": ["下一首", "下一曲", "Next Track", "Next Song"],
         "previous_track": ["上一首", "上一曲", "Previous Track", "Previous Song"]
@@ -86,17 +103,30 @@ extension Executor {
                     return failure("minimize_unconfirmed")
                 }
             }
+            let originals = checkClose ? Self.visibleAppWindows(app.processIdentifier)?.filter {
+                $0.value.integral == window?.frame?.integral
+            } : nil
+            let windowID = originals?.count == 1 ? originals?.first?.key : nil
             var keys = HeldState()
             do {
                 let events = try EventPlanner.plan(.press(keys: ["cmd", key]), mapping: nil, held: &keys)
                 try postAll(events, to: .process(app.processIdentifier))
                 if let window {
-                    for _ in 0..<20 {
+                    var pressedClose = false
+                    for attempt in 0..<20 {
                         Thread.sleep(forTimeInterval: 0.04)
                         if checkClose {
-                            if app.isHidden || app.isTerminated || window.role.isEmpty ||
-                                !root.allWindows.contains(where: { CFEqual($0.element, window.element) }) {
-                                return ExecOutcome(ok: true, via: "pid-events", planned: events)
+                            let visible = Self.visibleAppWindows(app.processIdentifier)
+                            let gone = windowID.map { visible?.keys.contains($0) == false } ?? false
+                            if gone || app.isHidden || app.isTerminated || window.role.isEmpty {
+                                return ExecOutcome(ok: true, via: pressedClose ? "window-close" : "pid-events", planned: events)
+                            }
+                            if attempt == 9, let windowID, let frame = visible?[windowID],
+                               frame.integral == window.frame?.integral,
+                               let main = root.node(kAXMainWindowAttribute), CFEqual(main.element, window.element),
+                               !window.children.contains(where: { $0.role == "AXSheet" }),
+                               let close = window.node(kAXCloseButtonAttribute), close.enabled {
+                                pressedClose = close.perform(kAXPressAction)
                             }
                         } else if window.attr(kAXMinimizedAttribute) as? Bool == true {
                             return ExecOutcome(ok: true, via: "pid-events", planned: events)
