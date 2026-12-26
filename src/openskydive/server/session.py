@@ -993,7 +993,7 @@ class Session:
                 steps = [intent]
                 if intent.kind == "semantic_preview":
                     from .intent_router import worker
-                    from .local_planner import resolve
+                    from .local_planner import WebsiteNotFound, resolve
 
                     requested = intent.text
                     previous = None
@@ -1005,6 +1005,8 @@ class Session:
                     try:
                         plan = await asyncio.get_running_loop().run_in_executor(
                             worker, resolve, t.title, self.app_names, "calculator.ax" in self.capabilities, previous)
+                    except WebsiteNotFound as exc:
+                        raise UnclearCommand("没找到对应网页，请说网站全名或网址") from exc
                     except (ImportError, OSError, RuntimeError, ValueError) as exc:
                         log(f"local intent unavailable: {type(exc).__name__}")
                         raise UnclearCommand(RETRY_COMMAND) from exc

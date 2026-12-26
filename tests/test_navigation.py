@@ -34,3 +34,40 @@ def test_model_cannot_invent_a_destination(answer):
             yield answer
 
     assert asyncio.run(navigation.select(Provider(), "打开平台", [("平台", "https://example.org/")])) == ""
+
+
+@pytest.mark.parametrize("mode", ["background", "dry-run"])
+def test_spoken_homepage_never_falls_back_to_app_only(monkeypatch, mode):
+    from openskydive.server import local_planner
+    from test_instant import ack, client, send
+
+    monkeypatch.setattr(navigation, "sites", lambda _: [
+        ("消息中心 - 星空视频", "https://message.example.org/", False),
+        ("星空视频 - 首页", "https://www.example.org/", False),
+    ])
+    monkeypatch.setattr(local_planner, "expand_site_name", lambda short: "星空视频")
+
+    async def run():
+        async with client(mode, app_names={"浏览器": "Google Chrome"}, provider="local-commands:qwen3-0.6b",
+                          decider="local") as (ws, session):
+            session.capabilities.update({"app.control", "commands.only"})
+            for text in ("浏览器打开星空视频。", "浏览器打开X站。", "打开浏览器，打开星空视频", "浏览器打开未知站点"):
+                await send(ws, "input.text.append", text=text)
+                lines = []
+                async with asyncio.timeout(5):
+                    while True:
+                        event = json.loads(await ws.recv())
+                        data = event["data"]
+                        if event["type"] == "computer.commands":
+                            for cmd in data["cmds"]:
+                                assert cmd.get("navigate") and cmd["mode"] == mode
+                                lines.append(cmd["line"])
+                                await ack(ws, cmd)
+                        if event["type"] == "task.updated" and data["title"] == text and data["state"] in ("done", "stopped"):
+                            break
+                if "未知" in text:
+                    assert not lines and data["state"] == "stopped"
+                else:
+                    assert lines == ['open "https://www.example.org/"']
+
+    asyncio.run(run())

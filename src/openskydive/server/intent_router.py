@@ -113,10 +113,20 @@ def router():
 worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bge")
 
 
+BROWSER_REQUEST = re.compile(
+    r"^(?:请|帮我)?(?:用|使用|打开)?(?:谷歌浏览器|浏览器|chrome)[，,]?(?:打开|访问|进入|前往).+", re.I)
+
+
+def browser_request(text):
+    return bool(BROWSER_REQUEST.match("".join(text.split())))
+
+
 def website(text):
     """Ground navigation in local, filtered destinations; never emit generated URLs."""
-    from .navigation import candidates, safe
+    from .navigation import candidates, safe, title_homepage
 
+    if browser_request(text):
+        text = "".join(text.split())
     query = re.fullmatch(
         r"(?:请|帮我)?(?:(?:用|使用|打开)?(?:谷歌浏览器|浏览器|chrome)[，,]?)?"
         r"(?:打开|访问|进入|前往)(?:一下)?(.{2,60})", text.strip().rstrip("。！!"), re.I,
@@ -129,6 +139,19 @@ def website(text):
     from urllib.parse import urlsplit
 
     name = re.sub(r"(?:的)?(?:网站|官网|首页)$", "", query[1]).strip().casefold()
+    if re.fullmatch(r"[a-z]站", name) and not options:
+        from .local_planner import expand_site_name
+
+        # An expansion can only look up a local title, never supply a URL.
+        name = expand_site_name(name)
+        if not name:
+            return None
+        url = title_homepage(name)
+        return Intent("website", text=url) if url else None
+    if len(options) > 1 and re.search(r"[一-鿿]", name):
+        home = title_homepage(name)
+        if home and any(url == home for _, url in options):
+            return Intent("website", text=home)
     if re.fullmatch(r"[a-z0-9-]+", name):
         homes = {url for _, url in options if urlsplit(url).path in ("", "/")
                  and urlsplit(url).hostname.removeprefix("www.").split(".")[0] == name}

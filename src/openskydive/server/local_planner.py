@@ -108,6 +108,23 @@ def planner():
         return Planner()
 
 
+def expand_site_name(short):
+    """Ask the existing offline model for a brand, not a destination."""
+    from mlx_lm import generate
+    from mlx_lm.sample_utils import make_sampler
+
+    model = planner()
+    prompt = model.tokens([{"role": "system", "content": "你是中文网站助手。回答网站中文全称。"},
+                           {"role": "user", "content": short + "的全称是什么？"}], True)
+    answer = generate(model.model, model.tokenizer, prompt=prompt, max_tokens=24, sampler=make_sampler(temp=0))
+    m = re.search(r"全称是[ *：:]*([一-鿿]{2,16})", answer)
+    return m[1] if m else None
+
+
+class WebsiteNotFound(Exception):
+    pass
+
+
 def prepare(text, names):
     from .intent_router import pattern, UNSUPPORTED
 
@@ -179,10 +196,12 @@ def app_steps(prepared):
 
 def resolve(text, names, calculator=False, previous=None):
     """Return a complete, ordered list of typed tools or nothing. Runs on the MLX worker."""
-    from .intent_router import preview, website
+    from .intent_router import browser_request, preview, website
 
     if not names or len(text) > 160 or len(text.splitlines()) != 1:
         return None
+    if browser_request(text):
+        text = re.sub(r"(?i)(浏览器|chrome)\s*[，,]\s*(?=打开|访问|进入|前往)", r"\1", text, count=1)
     parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)
     if len(parts) > len(SLOTS) or any(not part.strip() for part in parts):
         return None
@@ -190,7 +209,15 @@ def resolve(text, names, calculator=False, previous=None):
         names = {**names, "刚才那个": previous, "刚才的应用": previous, "它": previous}
     elif re.search(r"刚才那个|刚才的应用|它", parts[0]):
         return None
-    if len(parts) == 1 or re.match(r"^(?:打开)?(?:谷歌浏览器|浏览器|chrome)[，,]", text, re.I):
+    # Resolve a requested URL before masking application names. An unresolved
+    # destination must never degrade into a successful browser-only launch.
+    if len(parts) == 1 and browser_request(text):
+        destination = website(text)
+        if not destination:
+            raise WebsiteNotFound
+        return "本地网站", [destination]
+    mixed_web = any(browser_request(part) for part in parts)
+    if len(parts) == 1:
         fast = preview(text, names)
         if fast and fast.kind == "website":
             return "本地网站", [fast]
@@ -198,7 +225,7 @@ def resolve(text, names, calculator=False, previous=None):
         fast = None
     if "它" in text and len(parts) > 1:
         names = {k: v for k, v in names.items() if k != "它"}
-    prepared = prepare(text, names)
+    prepared = None if mixed_web else prepare(text, names)
     if prepared and len(prepared[1]) == len(parts):
         if fast and len(prepared[1]) == 1:
             action = "open" if fast.kind == "open" else fast.text.partition(" ")[0]
@@ -218,6 +245,8 @@ def resolve(text, names, calculator=False, previous=None):
         if not intent and re.search("浏览器|chrome|网站|官网|访问|管理后台", part, re.I):
             if not instant.installed_app(part, names):
                 intent = website(part)
+                if not intent and browser_request(part):
+                    raise WebsiteNotFound
         if not intent:
             if steps and steps[-1].kind in ("open", "app"):
                 prior = steps[-1]

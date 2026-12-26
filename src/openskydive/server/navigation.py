@@ -61,6 +61,21 @@ def sites(profile):
         pass
 
 
+def title_homepage(name):
+    """A unique local homepage whose title starts with the spoken brand."""
+    if not name:
+        return None
+    matches = set()
+    for title, url, _ in sites(_PROFILE):
+        if not title.strip().casefold().startswith(name.casefold()) or not safe(url):
+            continue
+        site = urlsplit(url)
+        if (site.scheme == "https" and site.path in ("", "/") and not site.fragment
+                and (site.hostname.startswith("www.") or site.hostname.count(".") == 1)):
+            matches.add(url)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def candidates(text):
     explicit = _DOMAIN.findall(text)
     if explicit:
