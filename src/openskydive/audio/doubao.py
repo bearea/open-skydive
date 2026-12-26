@@ -93,13 +93,23 @@ async def receive(ws):
     if isinstance(raw, str):
         return json.loads(raw)
     fields = parse(raw)
-    return {key: fields[n].decode() for n, key in [(4, "event"), (7, "result")] if n in fields}
+    event = {key: fields[n].decode() for n, key in [(4, "event"), (7, "result")] if n in fields}
+    if isinstance(fields.get(5), int):
+        event["code"] = fields[5]
+    return event
+
+
+class RecognitionError(RuntimeError):
+    def __init__(self, code):
+        super().__init__("Doubao recognition failed")
+        self.code = code if isinstance(code, int) else None
 
 
 class Stream:
     def __init__(self, preview):
         self.queue = asyncio.Queue()
         self.second_pass = False
+        self.final_received = False
         self.preview = preview
         self.task = asyncio.create_task(self.run())
 
@@ -145,23 +155,32 @@ class Stream:
             lib.opus_encoder_destroy(encoder)
 
     async def results(self, ws):
-        corrected = last = ""
+        corrected = final = last = ""
+        saw_interim = False
         while True:
             event = await receive(ws)
             if event.get("event") in ("TaskFailed", "SessionFailed"):
-                raise RuntimeError("Doubao recognition failed")
+                raise RecognitionError(event.get("code"))
             for item in json.loads(event.get("result") or "{}").get("results") or []:
                 text = item.get("text", "").strip()
                 if not text:
                     continue
-                if (item.get("extra") or {}).get("nonstream_result"):
+                if item.get("is_interim") is False:
+                    final = text
+                    self.final_received = True
+                elif item.get("is_interim") is True:
+                    saw_interim = True
+                if (item.get("extra") or {}).get("nonstream_result") in (True, "true", "1"):
                     self.second_pass = True
                     corrected = text
-                if text != last and not corrected:
+                if text != last and not corrected and not final:
                     await self.preview(text)
                 last = text
             if event.get("event") == "SessionFinished":
-                return corrected or last
+                if saw_interim and not (corrected or final):
+                    # A preview is never an executable instruction.
+                    raise RecognitionError(None)
+                return corrected or final or last
 
     async def run(self):
         gateway.start()

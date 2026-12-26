@@ -499,11 +499,15 @@ class Session:
                 text = ""
                 if stream is not None:
                     try:
+                        released = asyncio.get_running_loop().time()
                         text = await stream.finish()
+                        wait_ms = round((asyncio.get_running_loop().time() - released) * 1000)
                         log(f"ASR doubao rate={doubao.RATE} second_pass={getattr(stream, 'second_pass', False)} "
-                            f"has_text={bool(text)}")
+                            f"final={getattr(stream, 'final_received', False)} wait_ms={wait_ms} "
+                            f"pcm_ms={len(pcm) // 48} has_text={bool(text)}")
                     except Exception as exc:
-                        log(f"ASR doubao error={type(exc).__name__} fallback=qwen3-asr")
+                        code = exc.code if isinstance(exc, doubao.RecognitionError) else None
+                        log(f"ASR doubao error={type(exc).__name__} code={code} fallback=qwen3-asr")
                         # Never resend audio or execute partial captions. Only this
                         # utterance falls back to the installed offline model.
                         from .speech_vocab import vocabulary

@@ -135,3 +135,27 @@ def test_ime_pcm_and_vocabulary(monkeypatch):
 
     asyncio.run(run())
     assert frames == [pcm[:960], pcm[960:1920], pcm[1920:].ljust(960, b"\0"), None]
+
+
+@pytest.mark.parametrize("final", [True, False])
+def test_final_beats_stale_preview_and_interim_alone_never_executes(monkeypatch, final):
+    items = [{"text": "打开", "is_interim": True}]
+    if final:
+        items.append({"text": "打开 Anti Gravity", "is_interim": False})
+    items.append({"text": "退出音乐", "is_interim": True})
+    events = iter([{"result": json.dumps({"results": items})}, {"event": "SessionFinished"}])
+
+    async def read(_):
+        return next(events)
+
+    async def preview(_):
+        pass
+
+    monkeypatch.setattr(doubao, "receive", read)
+    stream = object.__new__(doubao.Stream)
+    stream.preview = preview
+    if final:
+        assert asyncio.run(stream.results(None)) == "打开 Anti Gravity"
+    else:
+        with pytest.raises(doubao.RecognitionError):
+            asyncio.run(stream.results(None))
