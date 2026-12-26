@@ -795,6 +795,10 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
+        if (user and key is None and provider is None and (mode or self.mode) == "dry-run"
+                and "commands.only" in self.capabilities and "app.control" in self.capabilities
+                and self.app_names and self.cfg.provider.startswith("rapid-mlx:") and not self.target_app):
+            return self.start_instant(text, instant.Intent("semantic_preview"), mode, decider, user=user)
         if "commands.only" in self.capabilities:
             notice = instant.Intent("notice", text="该任务需要本地 VL，请在菜单栏开启。")
             return self.start_instant(text, notice, mode, decider, user=user)
@@ -923,17 +927,29 @@ class Session:
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
     async def run_instant(self, t, intent, decider=None):
-        """The matched lines go through the same safety gate, mode checks and
-        client acknowledgements as a model's lines; no model is called."""
+        """All routes, including optional BGE previews, go through the same
+        safety gate, mode checks and client acknowledgements. No VL call."""
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: OpenSkydive needs Screen Recording to act.")
+                if intent.kind == "semantic_preview":
+                    from .intent_router import preview, worker
+
+                    intent = await asyncio.get_running_loop().run_in_executor(worker, preview, t.title, self.app_names)
+                    if self.mode != "dry-run":
+                        raise instant.InstantError("预览模式已更改，已取消")
+                    if not intent:
+                        raise instant.InstantError("未匹配到明确的单个应用操作，请补充指令")
+                    self.tasks.note(f"本地网站预览 · {intent.text}" if intent.kind == "website"
+                                    else f"BGE 预览 · {intent.kind} {intent.text}", t.id)
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
                 b.executor.calculator = intent.kind == "calculate"
+                if intent.kind == "website":
+                    b.executor.navigation = intent.text
                 if intent.kind == "app":
                     b.executor.app_action = intent.text
                 await self.publish_tasks()

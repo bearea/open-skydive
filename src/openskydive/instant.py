@@ -379,7 +379,7 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     if k == "calculate":
         keys = {"+": "shift+=", "*": "shift+8"}
         return ['open "Calculator"', "press escape", *("press " + keys.get(c, c) for c in intent.text), "press return"]
-    if k == "open":
+    if k in ("open", "website"):
         return ["open " + quote(intent.text)]
     if k == "click":
         if pointer is None:
