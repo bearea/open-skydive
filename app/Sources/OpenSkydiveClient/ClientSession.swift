@@ -59,6 +59,7 @@ public struct SessionConfig {
     /// Demo model (which never looks at the frame), so the test proves the
     /// brain and the session without recording anything.
     public var blankFrames = false
+    public var commandsOnly = false
     /// The model sees its own drawings in the frames (Settings > Drawings,
     /// on by default). Full-screen capture only: Private mode frames never
     /// hold the drawing layer.
@@ -199,7 +200,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = OpenSkydive.capabilities
         c.append("calculator.ax")
-        c.append("chrome.navigate")
+        c.append(config.commandsOnly ? "commands.only" : "chrome.navigate")
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -531,7 +532,7 @@ public final class ClientSession {
     /// of the process instance the capture is bound to). One read at a time;
     /// the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        guard !config.commandsOnly, config.targetApp != nil, !stopped else { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {

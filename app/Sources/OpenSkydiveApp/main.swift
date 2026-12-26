@@ -28,7 +28,7 @@ private final class MenuPanel: NSPanel {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.shared
-    let runtime = LocalRuntime()
+    var runtime: LocalRuntime { state.runtime }
     var purpleObserver:AnyCancellable?
     var statusItem: NSStatusItem?
     var windows: [String: NSWindow] = [:]
@@ -46,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
     /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
     /// nothing sends them to the focused field, so a key could not be pasted.
+    @objc func toggleVL() { state.setVL(!state.vlEnabled) }
+
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
@@ -53,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
+        let vl = appMenu.addItem(withTitle: "切换本地 VL 模型", action: #selector(toggleVL), keyEquivalent: "")
+        vl.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit OpenSkydive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu

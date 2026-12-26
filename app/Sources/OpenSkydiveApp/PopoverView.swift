@@ -256,7 +256,18 @@ struct PopoverView: View {
 
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
-            liveToggle.padding(.bottom, 3)
+            if state.bundledMLX {
+                Toggle(isOn: Binding(get: { state.vlEnabled }, set: { state.setVL($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("本地 VL 模型").font(T.label).foregroundStyle(P.ink)
+                        Text(state.vlEnabled ? "看屏、理解网站名称和规划操作" : "仅语音 + Brain · 已停止看屏")
+                            .font(T.caption).foregroundStyle(P.ink2)
+                    }
+                }
+                .toggleStyle(.switch).controlSize(.small).padding(.bottom, 3)
+            } else {
+                liveToggle.padding(.bottom, 3)
+            }
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."

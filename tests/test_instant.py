@@ -611,3 +611,22 @@ def test_local_model_selects_browser_destination(monkeypatch):
             await until(ws, "task.updated", state="done")
 
     asyncio.run(run())
+
+
+def test_commands_only_never_builds_a_planner(monkeypatch):
+    offline = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", provider="rapid-mlx:local", decider="local") as (ws, s):
+            s.platform = "macos"
+            s.capabilities.add("commands.only")
+            await send(ws, "input.text.append", text="打开浏览器")
+            cmd = (await asyncio.wait_for(until(ws, "computer.commands"), 2))["cmds"][0]
+            assert cmd["line"] == 'open "Google Chrome"'
+            await ack(ws, cmd)
+            await until(ws, "task.updated", state="done")
+            await send(ws, "input.text.append", text="看看当前屏幕有什么")
+            assert "VL" in (await asyncio.wait_for(until(ws, "say"), 2))["text"]
+
+    asyncio.run(run())
+    assert not offline.calls

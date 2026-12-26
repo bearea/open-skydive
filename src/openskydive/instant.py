@@ -331,6 +331,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         pointer = None
     x, y = pointer if pointer is not None else (width // 2, height // 2)
     k = intent.kind
+    if k == "notice":
+        return ["say " + quote(intent.text)]
     if k == "scroll":
         dy = intent.dy
         if intent.pages:

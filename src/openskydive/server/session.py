@@ -787,6 +787,9 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
+        if "commands.only" in self.capabilities:
+            notice = instant.Intent("notice", text="该任务需要本地 VL，请在菜单栏开启。")
+            return self.start_instant(text, notice, mode, decider, user=user)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
         if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):

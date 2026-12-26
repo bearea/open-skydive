@@ -475,6 +475,22 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
+    let runtime = LocalRuntime()
+    @Published private(set) var vlEnabled = !UserDefaults.standard.bool(forKey: "disableLocalVL")
+
+    func setVL(_ enabled: Bool) {
+        guard bundledMLX, enabled != vlEnabled else { return }
+        let resumeVoice = listening || waitingForVoice
+        if current != nil { session?.userStop() }
+        vlEnabled = enabled
+        UserDefaults.standard.set(!enabled, forKey: "disableLocalVL")
+        if enabled { runtime.prepare(self) } else { runtime.stop() }
+        // Recreate just the client session so capture, capabilities and pending
+        // plans cannot leak across modes. Keep the local Brain and ASR alive.
+        connect()
+        waitingForVoice = resumeVoice
+    }
+
     var bundledMLX:Bool { provider == "Local" && model == "qwen2.5vl:7b" && brain.baseEnvironment["OPENSKYDIVE_RAPID_MLX_BASE_URL"] != nil }
     var providerSpec: String { bundledMLX ? "rapid-mlx:"+LocalRuntime.model : BrainLaunch.spec(provider:provider,model:model) }
 
@@ -785,7 +801,15 @@ final class AppState: ObservableObject {
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
         // Scale at capture so the native coordinate mapping sees the same image as MLX.
-        if bundledMLX { cfg.capture.maxEdge = 896 }
+        if bundledMLX {
+            cfg.capture.maxEdge = 896
+            if !vlEnabled {
+                cfg.commandsOnly = true
+                cfg.captureEnabled = false
+                cfg.blankFrames = true
+                cfg.checkSteps = false
+            }
+        }
         cfg.capture.includeOwnWindows = letModelSeeOpenSkydive
         overlay.setVisibleToCapture(letModelSeeOpenSkydive)
         cfg.drawingsVisible = drawingsVisible
@@ -831,6 +855,7 @@ final class AppState: ObservableObject {
         }
         s.events.frame = { [weak self, weak s] _ in
             guard let self, let s, self.session === s, !self.quietSessions else { return }
+            guard !s.config.commandsOnly else { return }
             let now = Date()
             let wasRecent = self.hasRecentScreenFrame
             let shouldUpdatePublishedFrame = self.lastScreenFrameAt.map { now.timeIntervalSince($0) >= 1 } ?? true
