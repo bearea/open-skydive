@@ -293,7 +293,8 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
         return "本地网站", [destination]
     if browser_request(text):
         text = re.sub(r"(?i)(浏览器|chrome)\s*[，,]\s*(?=打开|访问|进入|前往|看|查看)", r"\1", text, count=1)
-    parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)
+    # “然后再” is a single transition, while “声音再小一点” is one action.
+    parts = re.split(r"[，,;；]?(?:(?:接着|顺便|之后|然后|并且|并|最后|同时)再?|(?<!声音)(?<!音量)再(?!次))[，,;；]?|[，,;；]", text)
     if len(parts) > len(SLOTS) or any(not part.strip() for part in parts):
         return None
     tabs = [None if instant.app_action(part, names) else close_tab(part) for part in parts]

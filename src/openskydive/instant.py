@@ -213,11 +213,29 @@ def window_policy(intent: Intent) -> Intent:
     return intent
 
 
+# At the beginning of a request 再 is a modifier. Between completed actions
+# it remains a separator. Never strip words from an app name or typed text.
+_REPEAT_PREFIX = re.compile(
+    r"^(?:(?:请|麻烦|你|帮忙|帮我|给我)\s*){0,3}"
+    r"(?:(?:再一次|再来一次|再次|再)\s*(?:[,，]\s*)?){1,3}"
+    r"(?=请|帮我|给我|把|将|打开|开|启动|看|切|换|跳|播|放|来|听|上[一首曲]|下[一首曲]|"
+    r"停止|暂停|继续|恢复|静音|取消|隐藏|收起|关闭|关掉|退出|最小化|还原|显示|调高|调低|"
+    r"音量|声音|大声|小声|滚动|点击|按下|浏览器)"
+)
+
+
+def normalize_modifiers(text: str) -> str:
+    if len(text) > 240 or len(text.splitlines()) != 1:
+        return text
+    return _REPEAT_PREFIX.sub("", text.strip())
+
+
 def app_action(text: str, names: dict[str, str]) -> Intent | None:
     if not names or len(text) > 240 or len(text.splitlines()) != 1:
         return None
     s = unicodedata.normalize("NFKC", text).lower().strip().rstrip("。.! ")
-    compact = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", "".join(s.split()))
+    compact = normalize_modifiers("".join(s.split()))
+    compact = re.sub(r"^(?:请|麻烦)?(?:帮我|给我|帮忙)?", "", compact)
     if level := output_level(compact):
         return Intent("app", text=f"volume {level}")
     if media := _media_action(compact, names):
@@ -246,7 +264,7 @@ def installed_app(text: str, names: dict[str, str]) -> str | None:
     """Match the complete spoken target against the local Mac's catalog."""
     if not names:
         return None
-    normalized = unicodedata.normalize("NFKC", text).lower().rstrip("。.! ")
+    normalized = unicodedata.normalize("NFKC", normalize_modifiers(text)).lower().rstrip("。.! ")
     zh = _MAC_LAUNCH.fullmatch("".join(normalized.split()))
     if zh:
         target = zh["app"]

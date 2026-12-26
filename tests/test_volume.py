@@ -43,7 +43,9 @@ def test_volume_with_music_and_followup(monkeypatch):
                           provider="local-commands:qwen3-0.6b", decider="local") as (ws, session):
             session.capabilities.update({"commands.only", "app.control"})
             for text, actions in [("播放音乐，然后声音小一点", ["play QQMusic", "volume -6"]),
-                                  ("再大一点", ["volume +6"]), ("音量调到百分之三十", ["volume 30"]),
+                                  ("再大一点", ["volume +6"]), ("更加小一点", ["volume -6"]),
+                                  ("再放下首歌", ["next_track QQMusic"]),
+                                  ("先放歌然后再把声音再调小一点", ["play QQMusic", "volume -6"]), ("音量调到百分之三十", ["volume 30"]),
                                   ("静音", ["volume mute"]), ("取消静音", ["volume unmute"]),
                                   ("关闭音乐", ["pause QQMusic"])]:
                 await send(ws, "input.text.append", text=text)
@@ -54,3 +56,18 @@ def test_volume_with_music_and_followup(monkeypatch):
                 await until(ws, "task.updated", title=text, state="done")
 
     asyncio.run(run())
+
+
+def test_spoken_modifiers_preserve_targets_and_order():
+    names = {"qq音乐": "QQMusic", "音乐": "QQMusic", "微信": "WeChat", "再见": "Goodbye"}
+    for phrase in ("再放下首歌", "帮我再放下一首歌吧", "再次切换到下一首", "再，放下首歌", "你再放下一首", "再帮我放下一首"):
+        assert instant.app_action(phrase, names).text == "next_track QQMusic", phrase
+    assert instant.installed_app("再打开微信", names) == "WeChat"
+    assert instant.installed_app("打开再见", names) == "Goodbye"
+    for text in ("不要再放下首歌", "别再调高音量", "不要让声音更加大", "输入再放下首歌"):
+        assert instant.app_action(text, names) is None
+    for text in ("声音再大一点", "再稍微大声点", "把声音调得更加大一点", "声音更加响一点", "再放大声点"):
+        assert instant.app_action(text, names) == instant.Intent("app", text="volume +6"), text
+    for text in ("音量再稍微调低一点", "声音更加小一点", "声音再小一点点", "放得更小声一点"):
+        assert instant.app_action(text, names) == instant.Intent("app", text="volume -6"), text
+    assert output_level("更加小一点", followup=True) == "-6"

@@ -22,7 +22,13 @@ def _number(raw):
 
 def output_level(text: str, *, followup=False) -> str | None:
     """Return one bounded argument for the volume command. Match a whole clause."""
-    s = re.sub(r"^(?:把|将)", "", text.removesuffix("吧"))
+    s = text.removesuffix("吧")
+    # These degree words affect how people phrase a level change, never the
+    # number or its direction. Restrict normalization to this grammar.
+    more = r"(?:稍微地|稍微|稍稍|稍|再|更加|更|略微|略)"
+    s = re.sub(r"(调|放|开)得", r"\1", s)
+    s = re.sub(rf"{more}{{1,4}}(?=调|放|开|大|小|高|低|轻|响|升|降|增|减|加|音量|声音)", "", s)
+    s = re.sub(r"^(?:把|将)", "", s)
     if re.fullmatch(rf"(?:当前|现在)?{_LEVEL}(?:现在)?(?:是|有)?(?:多少|多大)[?]?", s):
         return "get"
     if re.fullmatch(rf"(?:(?:打开|开启|设为|设置为)?静音(?:模式)?|{_LEVEL}(?:设为|调成|调到)?静音|(?:关闭|关掉){_LEVEL}|{_LEVEL}(?:关闭|关掉))", s):
@@ -36,13 +42,13 @@ def output_level(text: str, *, followup=False) -> str | None:
         return str(level) if level <= 100 else None
 
     # Normalize both word orders, e.g. “调高音量” and “声音调高一点”.
-    if m := re.fullmatch(rf"(?:再|放)?{_LEVEL}(.+)", s):
+    if m := re.fullmatch(rf"(?:调节|调整|再|放)?{_LEVEL}(.+)", s):
         request = m[1]
     elif m := re.fullmatch(rf"(?:再)?({_UP}|{_DOWN}){_LEVEL}(.*)", s):
         request = m[1] + m[2]
     elif m := re.fullmatch(r"(?:再)?(?:放|开|调)?(大|小)声(.*)", s):
         request = m[1] + m[2]
-    elif followup and re.fullmatch(r"再(?:调|放|开)?[大小高低响](?:一点点?|点|些)", s):
+    elif followup and re.fullmatch(r"(?:调|放|开)?[大小高低响](?:一点点?|点|些)", s):
         request = s
     else:
         return None
