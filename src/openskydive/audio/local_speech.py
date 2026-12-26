@@ -1,7 +1,7 @@
 """Speech-to-text on this computer: a small catalog of open models, run by
-ONNX Runtime on the CPU through onnx-asr.
+ONNX Runtime or MLX Audio on Apple silicon.
 
-Specs: `parakeet:v3`, `canary:180m-flash`, `whisper:small`, `whisper:turbo`.
+Specs: `qwen3-asr:0.6b`, `parakeet:v3`, `canary:180m-flash`, `whisper:small`, `whisper:turbo`.
 A model is fetched once with `openskydive speech-model install <spec>`, pinned to
 one revision and checked against the hashes below. After that nothing leaves
 the machine to transcribe.
@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.metadata
+import importlib.util
 import os
 import shutil
 import sys
@@ -69,7 +70,55 @@ class LocalModel:
     languages: tuple[str, ...] = ()  # must be told the language, one of these; () detects it
 
 
+QWEN_ASR = "qwen3-asr:0.6b"
+CAPTION_MODELS = frozenset({QWEN_ASR, "whisper:small"})
+
 MODELS = {
+    QWEN_ASR: LocalModel(
+        "qwen3-asr-0.6b-8bit",
+        "mlx-community/Qwen3-ASR-0.6B-8bit",
+        "89e96d92ba34aca20b3e29fb10cc284097d1219f",
+        {
+            "chat_template.json": (
+                "chat_template.json", 1161,
+                "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff",
+            ),
+            "config.json": (
+                "config.json", 7187,
+                "5d104a945fed08728ab010f12bf3ce5ab4d0794bba276d81bff5bd83ae9d2be0",
+            ),
+            "generation_config.json": (
+                "generation_config.json", 142,
+                "1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c",
+            ),
+            "merges.txt": (
+                "merges.txt", 1671853,
+                "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+            ),
+            "model.safetensors": (
+                "model.safetensors", 1006229426,
+                "b5bfe4abc1b4c6e58b633096682ec2b6297298add1527119936107d211adf0e8",
+            ),
+            "model.safetensors.index.json": (
+                "model.safetensors.index.json", 71815,
+                "caa32ece76c395ba241533eb4aceb0efbc72488ef3d8d2fd3c677ce068dad57d",
+            ),
+            "preprocessor_config.json": (
+                "preprocessor_config.json", 330,
+                "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d",
+            ),
+            "tokenizer_config.json": (
+                "tokenizer_config.json", 12487,
+                "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+            ),
+            "vocab.json": (
+                "vocab.json", 2776833,
+                "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+            ),
+        },
+        "qwen3_asr",
+        "8bit",
+    ),
     "parakeet:v3": LocalModel(
         "parakeet-tdt-0.6b-v3-int8",
         "istupakov/parakeet-tdt-0.6b-v3-onnx",
@@ -209,7 +258,10 @@ def problem(spec: str) -> str | None:
     fix = f"Download it in Settings > Voice, or run: openskydive speech-model install {spec}"
     if not python_supported():
         return UNSUPPORTED
-    if not runtime_available():
+    if spec == QWEN_ASR:
+        if importlib.util.find_spec("mlx_audio") is None:
+            return "Qwen3-ASR needs mlx-audio on Apple silicon."
+    elif not runtime_available():
         return NO_RUNTIME
     if not installed(spec):
         return f"The speech model {spec} is not downloaded. {fix}"
@@ -336,6 +388,13 @@ def language(supported: tuple[str, ...]) -> str:
 class Model:
     def __init__(self, spec: str):
         import numpy as np
+        self.np, self.spec = np, spec
+        if spec == QWEN_ASR:
+            from mlx_audio.stt import load
+
+            self.asr = load(str(model_dir(spec)))
+            return
+
         import onnx_asr
         import onnxruntime as ort
 
@@ -343,7 +402,6 @@ class Model:
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = min(THREADS, os.cpu_count() or 1)
         opts.log_severity_level = 3
-        self.np, self.spec = np, spec
         self.options = {"language": language(m.languages)} if m.languages else {}
         self.asr = onnx_asr.load_model(
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
@@ -357,6 +415,13 @@ class Model:
             wave = np.interp(at, np.arange(len(wave)), wave).astype(np.float32)
         if len(wave) < RATE // 10:
             return ""
+        if self.spec == QWEN_ASR:
+            # Bound decoding on short, incomplete caption frames and noisy audio.
+            limit = max(32, int(len(wave) / RATE * 16))
+            from .stt import language_name
+
+            hint = language_name(language_hint) if language_hint else None
+            return self.asr.generate(wave.astype(np.float32), language=hint, max_tokens=limit).text.strip()
         # The loaded model is shared. Override its default only for this utterance.
         options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()

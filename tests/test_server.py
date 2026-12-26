@@ -648,13 +648,14 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
     assert sent == []
 
 
-def test_whisper_preview_never_starts_a_task(monkeypatch):
+@pytest.mark.parametrize("spec", ["whisper:small", "qwen3-asr:0.6b"])
+def test_local_preview_never_starts_a_task(monkeypatch, spec):
     from unittest.mock import AsyncMock
 
     from openskydive.audio.stt import FakeSTT
 
     async def run():
-        s = Session(Config(stt="whisper:small"))
+        s = Session(Config(stt=spec))
         s.emit = AsyncMock()
         s.start = AsyncMock()
         pcm = b"\x00\x10\x00\xf0" * 8000

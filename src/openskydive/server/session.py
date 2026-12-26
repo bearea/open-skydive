@@ -14,6 +14,7 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
+from ..audio.local_speech import CAPTION_MODELS
 from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
@@ -366,7 +367,7 @@ class Session:
                 self.audio_overflow = True
                 return
             self.audio.extend(payload)
-            if (self.cfg.stt == "whisper:small" and len(self.audio) - self.caption_at >= 30720
+            if (self.cfg.stt in CAPTION_MODELS and len(self.audio) - self.caption_at >= 30720
                     and (self.caption is None or self.caption.done())):
                 self.caption_at = len(self.audio)
                 self.caption = asyncio.create_task(self.preview_audio(bytes(self.audio), self.utterance_id))
@@ -435,7 +436,7 @@ class Session:
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
-            if self.cfg.stt == "whisper:small":
+            if self.cfg.stt in CAPTION_MODELS:
                 await self.emit("live.transcript", role="user", text=text, final=True)
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while

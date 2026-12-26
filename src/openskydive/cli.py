@@ -1265,7 +1265,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument(
         "--stt",
         help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe or deepseek:asr, or "
-        "whisper-local, parakeet:v3, canary:180m-flash, whisper:small or whisper:turbo for local transcription",
+        "whisper-local, parakeet:v3, canary:180m-flash, qwen3-asr:0.6b, whisper:small or whisper:turbo for local transcription",
     )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     mode = r.add_mutually_exclusive_group()

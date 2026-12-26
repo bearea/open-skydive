@@ -318,3 +318,26 @@ def test_cli_speech_model_status_dispatches(monkeypatch, capsys):
     assert cli.main(["speech-model", "status"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines == [f"{spec} missing" for spec in speech.MODELS]
+
+
+def test_qwen_uses_local_weights_and_chinese_pcm(monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    calls = []
+
+    def generate(wave, **opts):
+        calls.append((wave, opts))
+        return types.SimpleNamespace(text=" 打开谷歌浏览器 ")
+
+    def load(path):
+        assert Path(path) == tmp_path / "qwen3-asr-0.6b-8bit"
+        return types.SimpleNamespace(generate=generate)
+
+    monkeypatch.setenv("OPENSKYDIVE_MODELS_DIR", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "mlx_audio.stt", types.SimpleNamespace(load=load))
+    model = speech.Model(speech.QWEN_ASR)
+    assert model.transcribe(b"\x00\x10" * 24000, 24000, "zh") == "打开谷歌浏览器"
+    wave, options = calls[0]
+    assert wave.dtype == np.float32 and len(wave) == 16000
+    assert options["language"] == "Chinese"
+    assert model.transcribe(b"\x00\x00" * 100, 24000, "zh") == ""
+    assert len(calls) == 1
