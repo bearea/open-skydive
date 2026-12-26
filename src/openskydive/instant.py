@@ -168,6 +168,11 @@ def app_action(text: str, names: dict[str, str]) -> Intent | None:
         return None
     s = unicodedata.normalize("NFKC", text).lower().strip().rstrip("。.! ")
     compact = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", "".join(s.split()))
+    pause = r"(?:停止播放|暂停播放|暂停|停止|停一下)(?:一下)?"
+    if m := (re.fullmatch(rf"(?:把|将)?(.+?),?(?:的)?{pause}", compact)
+             or re.fullmatch(rf"{pause}(.+)", compact)):
+        if target := names.get(m[1]):
+            return Intent("app", text=f"pause {target}")
     if m := re.fullmatch(rf"({_ACTION})(?:一下)?(.+)", compact):
         action, name = _ACTIONS[m[1]], m[2]
     elif m := re.fullmatch(rf"(?:把|将)?(.+?)({_ACTION})", compact):

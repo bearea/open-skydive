@@ -636,11 +636,12 @@ def test_app_management_without_model_and_after_new_install(monkeypatch):
     NoNetwork(monkeypatch)
 
     async def run():
-        async with client("background", app_names={"计算器": "Calculator"}, provider="rapid-mlx:local", decider="local") as (ws, s):
+        async with client("background", app_names={"计算器": "Calculator", "音乐": "QQMusic", "qq音乐": "QQMusic"}, provider="rapid-mlx:local", decider="local") as (ws, s):
             s.capabilities.update({"commands.only", "app.control"})
             for text, expected in [("关闭计算器", "close Calculator"), ("退出计算器。", "quit Calculator"),
                                    ("请把计算器最小化", "minimize Calculator"), ("隐藏计算器", "hide Calculator"),
-                                   ("收起计算器", "hide Calculator"),
+                                   ("收起计算器", "hide Calculator"), ("QQ音乐停止播放", "pause QQMusic"),
+                                   ("暂停音乐", "pause QQMusic"),
                                    ("恢复计算器", "restore Calculator"), ("切换到计算器", "activate Calculator"),
                                    ("隐藏新应用", "hide New App")]:
                 if "新应用" in text:
@@ -655,6 +656,8 @@ def test_app_management_without_model_and_after_new_install(monkeypatch):
 
 
 @pytest.mark.parametrize("text, action", [
+    ("QQ音乐停止播放", "pause"), ("暂停 QQ 音乐", "pause"), ("帮我把QQ音乐暂停一下", "pause"),
+    ("停止播放QQ音乐", "pause"), ("QQ音乐，暂停播放", "pause"),
     ("切换 QQ 音乐", "activate"), ("切换到qq音乐", "activate"), ("请把QQ音乐切到前台", "activate"),
     ("帮我把QQ音乐关掉", "close"), ("关闭QQ音乐窗口", "close"), ("退出QQ音乐", "quit"),
     ("收起QQ音乐", "hide"), ("帮我把 QQ 音乐收起来。", "hide"), ("收起一下QQ音乐", "hide"),
@@ -664,7 +667,7 @@ def test_exact_app_actions(text, action):
     names = {"qq音乐": "QQMusic"}
     assert instant.app_action(text, names).text == action + " QQMusic"
     assert instant.installed_app("打开QQ音乐", names) == "QQMusic"
-    for negative in ["不要退出QQ音乐", "退出QQ音乐然后关机", "关闭所有应用", "强制退出QQ音乐", "结束运行QQ音乐"]:
+    for negative in ["不要暂停QQ音乐", "QQ音乐停止播放了吗", "不要退出QQ音乐", "退出QQ音乐然后关机", "关闭所有应用", "强制退出QQ音乐", "结束运行QQ音乐"]:
         assert instant.app_action(negative, names) is None
 
 

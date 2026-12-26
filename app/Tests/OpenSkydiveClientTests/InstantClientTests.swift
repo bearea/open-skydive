@@ -185,11 +185,20 @@ import Testing
 
 @Test func namedAppShortcutsDoNotConfuseCloseAndQuit() {
     #expect(Executor.appShortcut == ["quit": "q", "close": "w", "minimize": "m", "hide": "h"])
-    for verb in ["quit", "close", "minimize", "hide", "activate", "restore"] {
+    for verb in ["quit", "close", "minimize", "hide", "activate", "restore", "pause"] {
         let command = Command.app(action: verb, target: "QQMusic")
         #expect(CommandParser.parse("app \"\(verb) QQMusic\"")?.command == command)
         #expect(command.isMutating)
         #expect(!Executor(mode: .guide).execute(command, mapping: nil).ok)
     }
     #expect(CommandParser.parse("app \"kill QQMusic\"")?.command == nil)
+}
+
+@Test func pauseRequiresExplicitPlaybackState() {
+    #expect(Executor.isPlaybackBar("播放控制栏"))
+    #expect(!Executor.isPlaybackBar("歌单列表"))
+    #expect(Executor.playingState("暂停播放") == true)
+    #expect(Executor.playingState("播放") == false)
+    #expect(Executor.playingState("播放/暂停") == nil)
+    #expect(Executor.playingState("全部播放") == nil)
 }

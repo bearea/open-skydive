@@ -5,6 +5,18 @@ import OpenSkydiveCore
 extension Executor {
     static let appShortcut = ["quit": "q", "close": "w", "minimize": "m", "hide": "h"]
 
+    static func isPlaybackBar(_ label: String) -> Bool {
+        ["播放控制栏", "播放控制", "Playback Controls", "Player Controls"].contains(label)
+    }
+
+    static func playingState(_ button: String) -> Bool? {
+        switch button {
+        case "暂停播放", "暂停", "Pause": return true
+        case "播放", "开始播放", "继续播放", "恢复播放", "Play", "Resume": return false
+        default: return nil
+        }
+    }
+
     /// Resolve only installed bundles. Never send a shortcut to whichever app
     /// happens to have focus, and never bypass the app's save confirmation.
     func controlApp(_ action: String, name: String) -> ExecOutcome {
@@ -40,6 +52,22 @@ extension Executor {
                 try postAll(events, to: .process(app.processIdentifier))
                 return ExecOutcome(ok: true, via: "pid-events", planned: events)
             } catch { return failure("app_action_refused") }
+        case "pause":
+            // Ignore song rows and global media toggles. Only the named app's
+            // transport controls can tell pause from resume.
+            let bars = root.allWindows.flatMap { $0.children }.filter {
+                Self.isPlaybackBar($0.title) || Self.isPlaybackBar($0.label)
+            }
+            guard bars.count == 1 else { return failure("playback_bar_unavailable") }
+            let buttons = bars[0].children.filter { $0.role == kAXButtonRole && $0.enabled }
+            let states = buttons.compactMap { button -> (AXNode, Bool)? in
+                guard let playing = Self.playingState(button.title) ?? Self.playingState(button.label)
+                else { return nil }
+                return (button, playing)
+            }
+            guard states.count == 1 else { return failure("playback_state_unknown") }
+            if !states[0].1 { return ExecOutcome(ok: true, via: "noop") }
+            ok = states[0].0.perform(kAXPressAction)
         case "activate", "restore":
             if app.isHidden { _ = app.unhide() }
             if let win = root.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }),
