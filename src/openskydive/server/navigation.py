@@ -3,8 +3,6 @@
 import asyncio
 import json
 import re
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,28 +35,10 @@ def bookmarks(node):
 
 
 def sites(profile):
-    try:
-        for root in json.loads((profile / "Bookmarks").read_text())["roots"].values():
-            for title, url in bookmarks(root):
-                if safe(url):
-                    yield title, url, True
-    except (OSError, ValueError, KeyError):
-        pass
-    # Chrome holds an exclusive lock. Use a read-only snapshot view and never
-    # replay history paths, parameters, fragments, or page titles to the model.
-    try:
-        with closing(sqlite3.connect((profile / "History").as_uri() + "?immutable=1", uri=True)) as db:
-            for title, url in db.execute(
-                "SELECT title,url FROM urls WHERE hidden=0 ORDER BY last_visit_time DESC LIMIT 5000"
-            ):
-                try:
-                    u = urlsplit(url)
-                    if u.scheme == "https" and u.hostname and not u.username and u.path in ("", "/"):
-                        yield title or "", "https://" + u.netloc + "/", False
-                except ValueError:
-                    continue
-    except sqlite3.Error:
-        pass
+    from .site_index import index
+
+    for page in index(profile).read().pages:
+        yield page.title, page.url, page.saved
 
 
 def title_homepage(name):

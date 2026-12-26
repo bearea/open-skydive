@@ -71,3 +71,23 @@ def test_spoken_homepage_never_falls_back_to_app_only(monkeypatch, mode):
                     assert lines == ['open "https://www.example.org/"']
 
     asyncio.run(run())
+
+
+def test_refresh_deep_links_and_removal(tmp_path):
+    from openskydive.server.site_index import Index, page_for
+
+    idx = Index(tmp_path)
+    with sqlite3.connect(tmp_path / "History") as db:
+        db.execute("create table urls(title, url, hidden, last_visit_time, visit_count)")
+        db.execute("insert into urls values ('项目概览','https://work.example/a/overview?token=a',0,3,5)")
+        db.commit()
+        assert idx.refresh()
+        assert page_for("项目概览", idx.read()).url == "https://work.example/a/overview"
+        assert not idx.refresh()
+        db.execute("delete from urls")
+        db.commit()
+        entry = {"type": "url", "name": "内部报表", "url": "http://work.example/#/reports/week"}
+        (tmp_path / "Bookmarks").write_text(json.dumps({"roots": {"bar": entry}}))
+        assert idx.refresh()
+        assert page_for("项目概览", idx.read()) is None
+        assert page_for("内部报表", idx.read()).url == entry["url"]

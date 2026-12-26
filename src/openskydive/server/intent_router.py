@@ -133,6 +133,9 @@ def website(text):
     )
     if not query or UNSUPPORTED.search(re.sub("管理后台|官网|网站", "", query[1])):
         return None
+    from .navigation import _PROFILE, _DOMAIN
+    from .site_index import index, page_for
+
     options = [(name, url) for name, url in candidates(query[1]) if safe(url)]
     # Prefer a matching homepage over e.g. a messages subdomain. The
     # destination must already exist locally, never synthesize a domain.
@@ -157,6 +160,10 @@ def website(text):
                  and urlsplit(url).hostname.removeprefix("www.").split(".")[0] == name}
         if len(homes) == 1:
             return Intent("website", text=homes.pop())
+    if not _DOMAIN.search(query[1]):
+        page = page_for(query[1], index(_PROFILE).read())
+        if page:
+            return Intent("website", text=page.url)
     if len(options) == 1:
         return Intent("website", text=options[0][1])
     if len(options) < 2:
@@ -172,6 +179,10 @@ def website(text):
 
 def warmup():
     from .local_planner import MODEL, planner
+    from .navigation import _PROFILE
+    from .site_index import index
+
+    index(_PROFILE).watch()
 
     if (MODEL / "model.safetensors").is_file():
         router()

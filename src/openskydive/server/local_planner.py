@@ -234,6 +234,13 @@ def resolve(text, names, calculator=False, previous=None):
         steps = app_steps(prepared)
         return ("Qwen3-0.6B Planner", steps) if steps else None
     if len(parts) == 1:
+        from .site_index import index, page_for
+        from .navigation import _PROFILE
+        match = re.fullmatch(r"(?:请|帮我)?(?:打开|访问)?(.{2,60})", text.strip().rstrip("。！!"))
+        if match and (text.startswith(("打开", "访问")) or "的" in text) and not re.search(r"不要|别|关闭|退出|关掉|删除|[？?]", text):
+            page = page_for(match[1], index(_PROFILE).read())
+            if page and (text.startswith(("打开", "访问")) or len(match[1]) >= 4 and (match[1] == page.title or "的" in match[1] and page.host.startswith(match[1].split("的")[0].lower() + "."))):
+                return "本地网站", [instant.Intent("website", text=page.url)]
         return None
     # Mixed plans use existing parsers for arguments. No free-form model output
     # can become a URL, arithmetic expression, app identifier or key sequence.
