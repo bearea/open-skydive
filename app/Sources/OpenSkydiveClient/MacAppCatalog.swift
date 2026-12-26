@@ -36,6 +36,12 @@ struct MacAppCatalog {
             }
             commands[path] = target
         }
+        // Local spoken default. Preserve Music.app and the native Music folder.
+        if let qq = choices["qqmusic"]?[0], qq.count == 1 {
+            choices["音乐", default: [:]][1] = qq
+        } else if let apple = choices["music"]?[0] {
+            choices["音乐", default: [:]][1] = apple
+        }
         for (key, groups) in choices {
             guard let priority = groups.keys.min(), let paths = groups[priority] else { continue }
             guard paths.count == 1, let path = paths.first else { ambiguous.insert(key); continue }
@@ -84,12 +90,12 @@ struct MacAppCatalog {
         "Google Chrome": ["浏览器", "谷歌浏览器", "Chrome", "Chrome浏览器"],
         "Safari": ["苹果浏览器", "Safari浏览器"], "Finder": ["访达"],
         "WeChat": ["微信"], "DingTalk": ["钉钉"], "TencentMeeting": ["腾讯会议"],
-        "wpsoffice": ["WPS"], "QQMusic": ["QQ音乐"], "360Teams": ["360团队", "三六零Teams", "三百六十Teams", "Teams"],
+        "wpsoffice": ["WPS"], "QQMusic": ["QQ音乐", "音乐软件", "音乐播放器", "音乐应用", "音乐App", "听歌软件"], "360Teams": ["360团队", "三六零Teams", "三百六十Teams", "Teams"],
         "Immersive Translate": ["沉浸式翻译"], "拾臻 · Glean": ["Glean", "拾臻"],
         "Telegram": ["电报"], "Yunshu": ["云枢", "云枢安全"], "iTerm": ["iTerm2"],
         "System Settings": ["系统设置", "系统偏好设置"], "Terminal": ["终端"],
         "Notes": ["备忘录"], "Calculator": ["计算器"], "Calendar": ["日历"],
-        "Mail": ["邮件"], "Maps": ["地图"], "Music": ["音乐"], "Home": ["家庭"],
+        "Mail": ["邮件"], "Maps": ["地图"], "Music": ["苹果音乐", "Apple Music"], "Home": ["家庭"],
         "Messages": ["信息", "短信"], "Photos": ["照片"], "Preview": ["预览"],
         "Reminders": ["提醒事项"], "Contacts": ["通讯录"], "Clock": ["时钟"],
         "App Store": ["应用商店"], "TextEdit": ["文本编辑"], "Activity Monitor": ["活动监视器"],

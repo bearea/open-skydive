@@ -36,3 +36,16 @@ func verifyInstalledAppCatalog() throws {
         try JSONEncoder().encode(apps.names).write(to: URL(fileURLWithPath: path))
     }
 }
+
+@Test func musicDefaultsToQQMusicWhenInstalled() {
+    let catalog = MacAppCatalog([
+        .init(url: URL(fileURLWithPath: "/Applications/QQMusic.app"), names: ["QQ音乐"]),
+        .init(url: URL(fileURLWithPath: "/System/Applications/Music.app"), names: ["音乐"])
+    ])
+    for alias in ["音乐", "音乐软件", "音乐播放器", "音乐应用", "听歌软件"] {
+        #expect(catalog.names[alias] == "QQMusic")
+        #expect(catalog.resolve(alias, fallback: { _ in nil }) == .app(path: "/Applications/QQMusic.app"))
+    }
+    #expect(catalog.names["苹果音乐"] == "Music.app")
+    #expect(catalog.names["applemusic"] == "Music.app")
+}
