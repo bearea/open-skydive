@@ -195,22 +195,37 @@ def app_steps(prepared):
 
 
 def close_tab(text):
+    from .intent_router import BROWSER, PAGE_SUFFIX
+    from .navigation import _PROFILE
+    from .site_index import index, normalize, page_for
+
     s = "".join(text.split()).rstrip("。！!")
-    s = re.sub(r"^(?:请)?(?:帮我)?(?:把)?", "", s)
+    s = re.sub(r"^(?:请)?(?:帮我)?", "", s)
+    s = re.sub(rf"^{BROWSER}(?=把|关)", "浏览器", s, flags=re.I)
+    if s.startswith(("浏览器关", "浏览器把")):
+        s = re.sub(r"^浏览器(把|关掉|关闭|关上|关)", r"\1浏览器的", s)
+    s = s.removeprefix("把")
     verb = r"(?:关掉|关闭|关上|关)"
     match = re.fullmatch(verb + r"(?:到)?(.+)", s) or re.fullmatch(r"(.+?)" + verb, s)
     if not match:
         return None
     target = match[1]
-    title = re.sub(r"^(?:谷歌浏览器|浏览器|chrome)(?:里面|里|中|上)?的?", "", target, flags=re.I)
-    title = re.sub(r"的?(?:标签页|网页|页面)$", "", title)
-    if title == target:
+    title = re.sub(rf"^{BROWSER}的?", "", target, flags=re.I)
+    title = re.sub(PAGE_SUFFIX, "", title)
+    if title == target or not title:
         return None
     title = re.sub(r"^(?:刚刚|刚才)(?:打开)?的?", "", title)
     if re.fullmatch(r"[a-zA-Z]站", title):
         title = expand_site_name(title)
     if not title or len(title) < 2 or "/" in title:
         raise WebsiteNotFound
+    page = page_for(title, index(_PROFILE).read())
+    if page and normalize(title) not in normalize(page.title):
+        # Chrome exposes titles in its tab strip. Never substitute the browser
+        # itself when an alias resolves to a page with no usable title.
+        title = page.title.strip()
+        if len(title) < 2 or any(c in title for c in '/"\\\n\r'):
+            raise WebsiteNotFound
     return instant.Intent("app", text="close_tab " + title)
 
 
@@ -221,7 +236,7 @@ def resolve(text, names, calculator=False, previous=None):
     if not names or len(text) > 160 or len(text.splitlines()) != 1:
         return None
     if browser_request(text):
-        text = re.sub(r"(?i)(浏览器|chrome)\s*[，,]\s*(?=打开|访问|进入|前往)", r"\1", text, count=1)
+        text = re.sub(r"(?i)(浏览器|chrome)\s*[，,]\s*(?=打开|访问|进入|前往|看|查看)", r"\1", text, count=1)
     parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)
     if len(parts) > len(SLOTS) or any(not part.strip() for part in parts):
         return None
@@ -272,11 +287,13 @@ def resolve(text, names, calculator=False, previous=None):
     for part, tab in zip(parts, tabs):
         part = re.sub(r"^(?:请|帮我)?先", "", part.strip())
         intent = tab or (instant.calculator(part) if calculator else None)
+        if not intent and browser_request(part):
+            intent = website(part)
+            if not intent:
+                raise WebsiteNotFound
         if not intent and re.search("浏览器|chrome|网站|官网|访问|管理后台", part, re.I):
             if not instant.installed_app(part, names):
                 intent = website(part)
-                if not intent and browser_request(part):
-                    raise WebsiteNotFound
         if not intent:
             if steps and steps[-1].kind in ("open", "app"):
                 prior = steps[-1]

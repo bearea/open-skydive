@@ -111,3 +111,16 @@ def test_close_named_tab_instead_of_browser(monkeypatch):
                 await until(ws, "task.updated", state="done", title=text)
 
     asyncio.run(run())
+
+
+def test_shared_browser_target(tmp_path, monkeypatch):
+    from openskydive.server.local_planner import resolve
+
+    monkeypatch.setattr(navigation, "_PROFILE", tmp_path)
+    entry = {"type": "url", "name": "交付平台", "url": "https://alpha.example/#/projects"}
+    (tmp_path / "Bookmarks").write_text(json.dumps({"roots": {"bar": entry}}))
+    names = {"浏览器": "Google Chrome"}
+    for text in ["用浏览器看一下alpha管理后台", "浏览器打开alpha管理后台", "看浏览器里的交付平台", "看看交付平台的网页"]:
+        assert resolve(text, names)[1][0].text == entry["url"]
+    for text in ["关闭浏览器的alpha管理后台", "浏览器关闭alpha管理后台", "把交付平台的页面关闭"]:
+        assert resolve(text, names)[1][0].text == "close_tab 交付平台"

@@ -1055,6 +1055,8 @@ class Session:
                         log(f"local intent unavailable: {type(exc).__name__}")
                         raise UnclearCommand(RETRY_COMMAND) from exc
                     if not plan:
+                        if self.cfg.provider.startswith("local-commands:"):
+                            raise UnclearCommand("已收到指令，但没能确定具体操作")
                         raise UnclearCommand(RETRY_COMMAND)
                     source, steps = plan
                     self.tasks.note(f"{source} · " + " → ".join(f"{x.kind} {x.text}" for x in steps), t.id)

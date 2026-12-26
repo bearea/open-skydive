@@ -113,35 +113,49 @@ def router():
 worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bge")
 
 
-BROWSER_REQUEST = re.compile(
-    r"^(?:请|帮我)?(?:用|使用|打开)?(?:谷歌浏览器|浏览器|chrome)[，,]?(?:打开|访问|进入|前往).+", re.I)
+BROWSER = r"(?:谷歌浏览器|浏览器|chrome)(?:里面|里|中|上)?"
+WEB_VERB = r"(?:打开|访问|进入|前往|看看|看一看|查看|看下|看)(?:一下)?"
+PAGE_SUFFIX = r"的?(?:标签页|网页|页面|网站|官网|首页)$"
+
+
+def browser_target(text):
+    s = re.sub(r"^(?:请)?(?:帮我|给我|我想)?", "", "".join(text.split()).rstrip("。！!"))
+    for prefix in (rf"(?:用|使用|打开)?{BROWSER}[，,]?{WEB_VERB}",
+                   rf"{WEB_VERB}{BROWSER}的?", WEB_VERB):
+        match = re.fullmatch(prefix + r"(.+)", s, re.I)
+        if match:
+            target = match[1]
+            if re.fullmatch(BROWSER, target, re.I):
+                return None
+            if prefix == WEB_VERB and not re.search(PAGE_SUFFIX, target):
+                return None
+            return re.sub(PAGE_SUFFIX, "", target)
+    return None
 
 
 def browser_request(text):
-    return bool(BROWSER_REQUEST.match("".join(text.split())))
+    return browser_target(text) is not None
 
 
 def website(text):
     """Ground navigation in local, filtered destinations; never emit generated URLs."""
     from .navigation import candidates, safe, title_homepage
 
-    if browser_request(text):
-        text = "".join(text.split())
-    query = re.fullmatch(
-        r"(?:请|帮我)?(?:(?:用|使用|打开)?(?:谷歌浏览器|浏览器|chrome)[，,]?)?"
-        r"(?:打开|访问|进入|前往)(?:一下)?(.{2,60})", text.strip().rstrip("。！!"), re.I,
-    )
-    if not query or UNSUPPORTED.search(re.sub("管理后台|官网|网站", "", query[1])):
+    query = browser_target(text)
+    if query is None:
+        match = re.fullmatch(r"(?:请|帮我)?" + WEB_VERB + r"(.{2,60})", text.strip().rstrip("。！!"))
+        query = match[1] if match else ""
+    if not 2 <= len(query) <= 60 or UNSUPPORTED.search(re.sub("管理后台|官网|网站", "", query)):
         return None
     from .navigation import _PROFILE, _DOMAIN
     from .site_index import index, page_for
 
-    options = [(name, url) for name, url in candidates(query[1]) if safe(url)]
+    options = [(name, url) for name, url in candidates(query) if safe(url)]
     # Prefer a matching homepage over e.g. a messages subdomain. The
     # destination must already exist locally, never synthesize a domain.
     from urllib.parse import urlsplit
 
-    name = re.sub(r"(?:的)?(?:网站|官网|首页)$", "", query[1]).strip().casefold()
+    name = re.sub(r"(?:的)?(?:网站|官网|首页)$", "", query).strip().casefold()
     if re.fullmatch(r"[a-z]站", name) and not options:
         from .local_planner import expand_site_name
 
@@ -160,8 +174,8 @@ def website(text):
                  and urlsplit(url).hostname.removeprefix("www.").split(".")[0] == name}
         if len(homes) == 1:
             return Intent("website", text=homes.pop())
-    if not _DOMAIN.search(query[1]):
-        page = page_for(query[1], index(_PROFILE).read())
+    if not _DOMAIN.search(query):
+        page = page_for(query, index(_PROFILE).read())
         if page:
             return Intent("website", text=page.url)
     if len(options) == 1:
@@ -169,7 +183,7 @@ def website(text):
     if len(options) < 2:
         return None
     encode = router().encoder.encode
-    vector = encode(query[1])
+    vector = encode(query)
     scores = sorted(((vector @ encode(name + " " + url.split("/")[2])).item(), url)
                     for name, url in options)
     if scores[-1][0] >= 0.78 and scores[-1][0] - scores[-2][0] >= 0.05:
@@ -209,6 +223,8 @@ def preview(text, names):
 def view_target(text, names):
     """Resolve a viewing request to an app only, never a claim about its contents."""
     s = "".join(unicodedata.normalize("NFKC", text).lower().split()).strip("。.!?")
+    if browser_request(text):
+        return None
     prefix = re.match(
         r"(?:请)?(?:帮我|给我|我想|让我)?(?:去)?(?:看一看|看看|查看|看下|看|查一下|检查|打开|开|调出|进入|读一下)"
         r"(?:一下)?(?:我的)?", s
