@@ -102,37 +102,50 @@ final class NativeDoubao {
         receiver.isAutomaticTextReplacementEnabled = false
         receiver.isAutomaticSpellingCorrectionEnabled = false
         panel.contentView?.addSubview(receiver, positioned: .below, relativeTo: nil)
+        let host = NSWorkspace.shared.frontmostApplication?.processIdentifier
         panel.makeKeyAndOrderFront(nil)
-        guard panel.makeFirstResponder(receiver), focused else { finish(nil, "无法聚焦语音输入框"); return }
+        panel.makeFirstResponder(receiver)
 
         receiver.interrupted = { [weak self] in self?.cancel() }
         receiver.changed = { [weak self] text, committed in
-            guard let self, self.focused, self.completion != nil else { return }
+            guard let self, self.focused, self.completion != nil, self.optionHeld || self.gate.released else { return }
             preview(text)
             if committed, let result = self.gate.commit(text) { self.submit(result) }
         }
-        deadline = ProcessInfo.processInfo.systemUptime + 119
-        let watch = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if !self.focused || !panel.isVisible || !Self.isSelected {
+        // Ordering a nonactivating panel can finish on a later AppKit turn.
+        // Never send Option until the input client actually owns focus.
+        let start = ProcessInfo.processInfo.systemUptime
+        deadline = start + 119
+        let watch = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
+            guard let self, self.completion != nil else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if !panel.isVisible || !Self.isSelected {
                 self.finish(nil, "输入焦点已切换，已取消")
-            } else if ProcessInfo.processInfo.systemUptime >= self.deadline {
+            } else if !self.optionHeld && !self.gate.released {
+                guard now - start < 0.32, NSWorkspace.shared.frontmostApplication?.processIdentifier == host else {
+                    self.finish(nil, "无法聚焦语音输入框")
+                    return
+                }
+                guard self.focused else {
+                    panel.makeKeyAndOrderFront(nil)
+                    panel.makeFirstResponder(self.receiver)
+                    return
+                }
+                guard !Self.recording(ime.processIdentifier),
+                      !CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate) else {
+                    self.finish(nil, "豆包正在使用，请稍后重试")
+                    return
+                }
+                self.optionHeld = self.postOption(true)
+                if !self.optionHeld { self.finish(nil, "无法启动豆包输入法") }
+            } else if !self.focused {
+                self.finish(nil, "输入焦点已切换，已取消")
+            } else if now >= self.deadline {
                 self.finish(nil, self.gate.released ? "没听清，请再说一次" : "录音已超时")
             }
         }
         timer = watch
         RunLoop.main.add(watch, forMode: .common)
-        // Let InputMethodKit attach to the new first responder before Option.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.completion != nil, !self.gate.released, self.focused else { return }
-            guard Self.isSelected, !Self.recording(ime.processIdentifier),
-                  !CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate) else {
-                self.finish(nil, "豆包正在使用，请稍后重试")
-                return
-            }
-            self.optionHeld = self.postOption(true)
-            if !self.optionHeld { self.finish(nil, "无法启动豆包输入法") }
-        }
     }
 
     private func postOption(_ down: Bool) -> Bool {
