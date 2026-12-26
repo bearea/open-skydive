@@ -276,7 +276,7 @@ class NoNetwork:
 
 
 @asynccontextmanager
-async def client(mode="dry-run", **cfg):
+async def client(mode="dry-run", *, app_names=None, **cfg):
     # A real provider and decider spec with no key set: instant commands must
     # not need either.
     config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", "stt": "fake:search", **cfg})
@@ -288,6 +288,7 @@ async def client(mode="dry-run", **cfg):
                 "session.create",
                 mode=mode,
                 modes=["dry-run", "background", "drive"],
+                **({"platform": "macos", "app_names": app_names} if app_names else {}),
                 drive_consent=True,
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])],
             )
@@ -509,6 +510,44 @@ def test_chinese_browser_launch_ends_after_one_ack(monkeypatch):
             assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"
             command = (await until(ws, "computer.commands"))["cmds"][0]
             assert command["line"] == 'open "Google Chrome"'
+            await ack(ws, command)
+            await until(ws, "task.updated", state="done")
+            await asyncio.wait_for(s.job, 1)
+            assert len(s.acted) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("text", "command"), [
+    ("帮我打开微信。", "WeChat"), ("请启动 WPS！", "wpsoffice"),
+    ("切换到 360 Teams", "360Teams"), ("请帮我把腾讯会议打开。", "TencentMeeting"),
+    ("打开音乐", "Music.app"), ("打开 ＷＰＳ", "wpsoffice"), ("launch WeChat", "WeChat"),
+    ("open WeChat MCP", "WeChat MCP"), ("打开谷歌浏览器", "Google Chrome"),
+])
+def test_local_catalog_exact_launch(text, command):
+    names = {"微信": "WeChat", "wps": "wpsoffice", "360teams": "360Teams", "腾讯会议": "TencentMeeting",
+             "音乐": "Music.app", "wechat": "WeChat", "wechatmcp": "WeChat MCP"}
+    assert instant.match(text, platform="macos", app_names=names).text == command
+
+
+def test_local_catalog_does_not_guess_or_drop_followup():
+    for text in ("别打开微信", "打开微信给小张发消息", "打开微信，然后打开钉钉", "打开微信支付", "打开未安装的软件"):
+        assert instant.match(text, platform="macos", app_names={"微信": "WeChat"}) is None
+    assert instant.match("打开微信", platform="windows", app_names={"微信": "WeChat"}) is None
+    assert instant.match("打开微信", platform="macos") is None
+
+
+def test_catalog_launch_through_session(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", provider="rapid-mlx:local", decider="local",
+                          app_names={"微信": "WeChat", "bad": "/tmp/unknown"}) as (ws, s):
+            assert s.app_names == {"微信": "WeChat"}
+            await send(ws, "input.text.append", text="打开微信。")
+            assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"] == 'open "WeChat"'
             await ack(ws, command)
             await until(ws, "task.updated", state="done")
             await asyncio.wait_for(s.job, 1)

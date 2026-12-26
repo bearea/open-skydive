@@ -1,0 +1,38 @@
+import Foundation
+import Testing
+@testable import OpenSkydiveClient
+import OpenSkydiveCore
+
+@Test func appCatalogPrefersExactNamesAndRefusesAmbiguousOnes() {
+    func entry(_ name: String, _ display: String) -> MacAppCatalog.Entry {
+        .init(url: URL(fileURLWithPath: "/Applications/\(name).app"), names: [display])
+    }
+    let apps = MacAppCatalog([entry("WeChat", "微信"), entry("WeChat MCP", "WeChat"),
+                              entry("Music", "音乐"), entry("One", "Shared"), entry("Two", "Shared")])
+    #expect(apps.names["wechat"] == "WeChat")
+    #expect(apps.names["微信"] == "WeChat")
+    #expect(apps.names["wechatmcp"] == "WeChat MCP")
+    #expect(apps.names["音乐"] == "Music.app")
+    #expect(apps.resolve("音乐", fallback: { _ in nil }) == .app(path: "/Applications/Music.app"))
+    #expect(apps.resolve("Music", fallback: { _ in .folder(path: "/Music") }) == .folder(path: "/Music"))
+    #expect(apps.names["shared"] == nil)
+    #expect(apps.resolve("Shared", fallback: { _ in .app(path: "/wrong") }) == nil)
+    #expect(apps.names["钉钉"] == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_LOCAL_CATALOG"] == "1"))
+func verifyInstalledAppCatalog() throws {
+    let apps = MacAppCatalog.installed()
+    let targets = Set(apps.names.values)
+    print("Installed targets", targets.count, "names", apps.names.count, "ambiguous", apps.ambiguous.count)
+    for name in targets {
+        guard case let .app(path) = apps.resolve(name, fallback: { _ in nil }) else {
+            Issue.record("Unresolved app: \(name)")
+            continue
+        }
+        #expect(Bundle(path: path)?.executableURL != nil)
+    }
+    if let path = ProcessInfo.processInfo.environment["TEST_CATALOG_OUTPUT"] {
+        try JSONEncoder().encode(apps.names).write(to: URL(fileURLWithPath: path))
+    }
+}

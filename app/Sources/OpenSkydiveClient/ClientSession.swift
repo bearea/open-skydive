@@ -7,6 +7,7 @@ public struct SessionConfig {
     /// Background (acting, pointer untouched) by default; Dry-run on request.
     public var mode: InputMode = .background
     public var driveConsent = false
+    public var useLocalAppCatalog = false
     public var targetApp: String?
     /// `screen` (default): stream the whole display. `app`: Private mode.
     public var captureMode: CaptureMode = .defaultMode
@@ -283,6 +284,13 @@ public final class ClientSession {
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            if config.useLocalAppCatalog, !config.isPrivate, config.targetApp == nil,
+               BrainLaunch.localEndpoint(config.brainURL.absoluteString) != nil {
+                let apps = MacAppCatalog.installed()
+                let original = executor.resolveOpen
+                executor.resolveOpen = { apps.resolve($0, fallback: original) }
+                o["app_names"] = .object(apps.names.mapValues { .string($0) })
+            }
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))

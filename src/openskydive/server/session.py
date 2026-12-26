@@ -203,6 +203,7 @@ class Session:
         # The client's OS from session.create (macos, windows, linux); None
         # until a client names one: the brain's own OS (platforms.py).
         self.platform = None
+        self.app_names = {}
         self.last_error = None
         self.capabilities = set()
         self.acted = []  # (t, verb, line) for every acknowledged mutating command
@@ -332,6 +333,14 @@ class Session:
         if platform is not None and platform not in PLATFORMS:
             raise ValueError("invalid platform")
         self.platform = platform
+        # Only names, never paths. Do not copy the inventory into planner prompts or memory.
+        names = data.get("app_names")
+        if resolve_platform(platform) == "macos" and isinstance(names, dict) and not self.target_app:
+            self.app_names = {
+                k: v for k, v in names.items()
+                if isinstance(k, str) and 0 < len(k) <= 200 and isinstance(v, str)
+                and 0 < len(v) <= 200 and v.isprintable() and "/" not in v and not v.startswith("~")
+            }
         await self.emit(
             "session.created",
             session=self.id,
@@ -752,7 +761,9 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if key is None and provider is None and not (self.check_steps or check_steps):
-            intent = instant.match(text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform)
+            intent = instant.match(
+                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app_names=self.app_names
+            )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
         # A scripted planner (fake:demo and friends) replays fixed clicks and

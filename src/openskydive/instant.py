@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from .act.keys import parse_combo
@@ -109,12 +110,35 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+_MAC_LAUNCH = re.compile(
+    r"(?:请|麻烦)?(?:帮我|给我)?(?:(?P<ba>把)|(?:打开|启动|切换到|切到)(?:一下)?)"
+    r"(?P<app>.+?)(?(ba)打开)[。！]*"
+)
+
+
+def installed_app(text: str, names: dict[str, str]) -> str | None:
+    """Match the complete spoken target against the local Mac's catalog."""
+    if not names:
+        return None
+    normalized = unicodedata.normalize("NFKC", text).lower().rstrip("。.! ")
+    zh = _MAC_LAUNCH.fullmatch("".join(normalized.split()))
+    if zh:
+        target = zh["app"]
+    else:
+        en = re.fullmatch(r"(?:open|launch|switch to)\s+(?:(?:my|the)\s+)?(.+)", normalized)
+        if not en:
+            return None
+        target = "".join(en[1].split())
+    return names.get(target)
+
+
 def match(
     text: str,
     *,
     last_scroll: tuple[float, int, int] | None = None,
     now: float | None = None,
     platform: str | None = None,
+    app_names: dict[str, str] | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -128,6 +152,8 @@ def match(
     if not s:
         return None
     if resolve_platform(platform) == "macos":
+        if app_names and (app := installed_app(s, app_names)):
+            return Intent("open", text=app)
         browser = _MAC_BROWSER.fullmatch(re.sub(r"\s+", "", s))
         if browser:
             name = browser["name"].lower()

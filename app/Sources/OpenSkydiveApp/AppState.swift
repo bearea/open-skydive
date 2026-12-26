@@ -773,6 +773,7 @@ final class AppState: ObservableObject {
         session?.close()
         var cfg = SessionConfig()
         cfg.brainURL = url
+        cfg.useLocalAppCatalog = provider == "Local" && brain.running && !quietSessions
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
         cfg.captureMode = captureMode
