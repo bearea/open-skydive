@@ -140,6 +140,7 @@ struct SpeechRecognitionSection: View {
                 }
             }
             Picker("Transcribe voice with", selection: Binding(get: { state.speechModel }, set: state.setSpeechModel)) {
+                Text("豆包输入法（云端转写）").tag(BrainLaunch.Voice.doubao)
                 Text("Cloud").tag("")
                 ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
                     Text("\($0.name) (on this Mac)").tag($0.id)
@@ -212,6 +213,9 @@ struct SpeechRecognitionSection: View {
     private var speechNote: String {
         if state.voiceLocal {
             return "Uses the local Whisper server. Live mode stays off while speech is processed locally."
+        }
+        if state.usesDoubao {
+            return "语音发送到豆包云端。实时显示字幕，整句校正后执行。服务异常时改用本机千问。"
         }
         if !state.speechModel.isEmpty {
             return "Your voice stays on this Mac. Only the transcript is sent to your selected model. Live mode stays off."

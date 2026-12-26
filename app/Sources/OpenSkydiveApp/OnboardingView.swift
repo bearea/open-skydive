@@ -679,9 +679,9 @@ struct OnboardingView: View {
                 HStack(spacing: 12) {
                     Text("Speech to text").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink).frame(width: 130, alignment: .leading)
                     OBSegments(label: "Speech to text", options: [(true, "On this Mac"), (false, "Cloud")],
-                               selection: Binding(get: { state.voiceLocal || !state.speechModel.isEmpty }, set: { state.setSpeechModel($0 ? LocalSpeechModel.defaultID : "") }))
+                               selection: Binding(get: { state.voiceLocal || (!state.speechModel.isEmpty && !state.usesDoubao) }, set: { state.setSpeechModel($0 ? LocalSpeechModel.defaultID : "") }))
                 }
-                Text(state.voiceLocal || !state.speechModel.isEmpty
+                Text(state.usesDoubao ? "豆包云端语音转写 · 本机执行指令" : state.voiceLocal || !state.speechModel.isEmpty
                      ? "Speech is transcribed on this Mac. Live stays off."
                      : "Your voice is sent with your request, to the companies on the previous screen.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)

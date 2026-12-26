@@ -375,7 +375,8 @@ final class AppState: ObservableObject {
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
-        speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
+        let savedSpeech = d.string(forKey: "speechModel")
+        speechModel = savedSpeech == BrainLaunch.Voice.doubao ? BrainLaunch.Voice.doubao : (LocalSpeechModel.named(savedSpeech)?.id ?? "")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -482,7 +483,8 @@ final class AppState: ObservableObject {
     /// True only when the connected brain reported that the voice stays on
     /// this Mac: what the disclosure says, and what drops the Live model's
     /// company from the recipients. The setting alone never counts.
-    var voiceStaysLocal: Bool { BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
+    var usesDoubao: Bool { !voiceLocal && speechModel == BrainLaunch.Voice.doubao }
+    var voiceStaysLocal: Bool { !usesDoubao && BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
 
     /// "Voice stays on this Mac" turned on or off: Live streams the microphone
     /// to its model, so turning it on ends Live; then restart our brain.
@@ -495,7 +497,7 @@ final class AppState: ObservableObject {
 
     /// Select one of the installed on-device models, or empty for cloud STT.
     func setSpeechModel(_ id: String) {
-        guard id.isEmpty || LocalSpeechModel.named(id) != nil else { return }
+        guard id.isEmpty || id == BrainLaunch.Voice.doubao || LocalSpeechModel.named(id) != nil else { return }
         guard speechModel != id || voiceLocal else { return }
         voiceLocal = false
         speechModel = id
@@ -509,10 +511,11 @@ final class AppState: ObservableObject {
     /// Live is on), and OpenAI when its key is saved (speech-to-text and the
     /// safety check).
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+        let companies = Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: configuredDecider,
                               deciderKeyAvailable: deciderKeyAvailable)
+        return usesDoubao ? companies + ["豆包语音"] : companies
     }
 
     var configuredDecider: String {
@@ -542,6 +545,9 @@ final class AppState: ObservableObject {
         let textOnlyDecider = configuredDecider.split(separator: ":", maxSplits: 1).first?.lowercased() == "nemotron"
             ? Disclosure.deciderCompany(configuredDecider) : nil
         let recipients = textOnlyDecider.map { recipient in shownRecipients.filter { $0 != recipient } } ?? shownRecipients
+        if usesDoubao && recipients == ["豆包语音"] {
+            return "使用豆包输入法的非官方接口转写语音。说话时，音频会发往豆包云端。屏幕和应用内容不会发给豆包。转写失败时由本机千问接手。可在 Voice 中切换为本地识别。"
+        }
         return Disclosure.firstRun(recipients: recipients, voiceLocal: voiceStaysLocal,
                                    memoryOn: companion.memoryEnabled, textOnlyDecider: textOnlyDecider)
     }
@@ -555,7 +561,8 @@ final class AppState: ObservableObject {
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
-        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        if usesDoubao && bundledCommands { return "豆包云端语音转写 · 本机执行指令" }
+        return Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
@@ -989,9 +996,9 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceLocal || voiceStaysLocal {
+        if voiceLocal || voiceStaysLocal || usesDoubao {
             wantsLive = false
-            overlay.model.showError("Voice stays on this Mac: Live is off")
+            overlay.model.showError(usesDoubao ? "豆包语音模式不启用 Live 视频" : "Voice stays on this Mac: Live is off")
             return
         }
         // The Live model's company must be in what the user accepted; if it

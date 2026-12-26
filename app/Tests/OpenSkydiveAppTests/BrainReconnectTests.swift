@@ -122,3 +122,14 @@ private func localState() -> AppState {
     #expect(state.session?.config.captureEnabled == false)
     #expect(state.session?.config.blankFrames == true)
 }
+
+@MainActor @Test func doubaoSpeechChoiceIsExplicitAndReversible() {
+    let state = localState()
+    state.setSpeechModel(BrainLaunch.Voice.doubao)
+    #expect(state.brainArguments.contains("doubao:ime"))
+    #expect(state.shownRecipients.contains("豆包语音"))
+    #expect(!state.voiceStaysLocal)
+    state.setSpeechModel(LocalSpeechModel.defaultID)
+    #expect(!state.shownRecipients.contains("豆包语音"))
+    #expect(state.brainArguments.contains(LocalSpeechModel.defaultID))
+}
