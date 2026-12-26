@@ -92,6 +92,14 @@ import Testing
     #expect(g.change(control: false, alone: true, controlKey: true) == .none)
 }
 
+// Other SwiftUI tests can occupy the main actor before the timer starts.
+@MainActor private func waitForRelease(_ delay: ControlReleaseDelay) async throws {
+    let deadline = ContinuousClock.now + .seconds(6)
+    while delay.isPending, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
 @MainActor @Test func controlReleaseKeeps200MillisecondsOfAudio() async throws {
     let delay = ControlReleaseDelay()
     let start = ProcessInfo.processInfo.systemUptime
@@ -99,7 +107,7 @@ import Testing
     delay.schedule { elapsed.append(ProcessInfo.processInfo.systemUptime - start) }
     #expect(delay.isPending)
     #expect(elapsed.isEmpty)
-    try await Task.sleep(nanoseconds: 400_000_000)
+    try await waitForRelease(delay)
     #expect(elapsed.count == 1)
     #expect((elapsed.first ?? 0) >= 0.2)
     #expect(!delay.isPending)
@@ -113,7 +121,7 @@ import Testing
     delay.cancel()
     #expect(!delay.isPending)
     delay.schedule { submissions.append(2) }
-    try await Task.sleep(nanoseconds: 400_000_000)
+    try await waitForRelease(delay)
     #expect(submissions == [2])
 }
 
@@ -123,4 +131,25 @@ import Testing
     #expect(PurpleAssistant.recordingSubtitle(device: device, spoken: true, detail: "正在收尾录音…") == "AirPods · 正在收尾录音…")
     #expect(PurpleAssistant.recordingSubtitle(device: nil, spoken: true, detail: "正在转写") == "正在转写")
     #expect(PurpleAssistant.recordingSubtitle(device: nil, spoken: false, detail: "已停止") == nil)
+}
+
+@Test func nativeCommitWaitsForBothReleaseAndTextAndNeverRepeats() {
+    var early = NativeCommit()
+    #expect(early.commit("  打开日历。 ") == nil)
+    #expect(early.release() == "打开日历。")
+    #expect(early.commit("打开日历。") == nil)
+    #expect(early.release() == nil)
+    var delayed = NativeCommit()
+    #expect(delayed.release() == nil)
+    #expect(delayed.commit(" \n ") == nil)
+    #expect(delayed.commit("打开音乐") == "打开音乐")
+    #expect(delayed.commit("打开音乐") == nil)
+}
+
+@Test func nativeCancelDiscardsPendingAndLateCommits() {
+    var session = NativeCommit()
+    #expect(session.commit("打开浏览器") == nil)
+    session.cancel()
+    #expect(session.release() == nil)
+    #expect(session.commit("打开浏览器") == nil)
 }

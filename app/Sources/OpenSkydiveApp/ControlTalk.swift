@@ -95,7 +95,9 @@ final class ControlTalk {
                 guard let self else { return }
                 // Never leave a microphone open after a missed key-up or sleep.
                 // A normal key-up may be queued just behind this timer.
-                self.missing = CGEventSource.flagsState(.combinedSessionState).contains(.maskControl) ? 0 : self.missing + 1
+                let held = CGEventSource.flagsState(.hidSystemState).contains(.maskControl)
+                    || CGEventSource.flagsState(.combinedSessionState).contains(.maskControl)
+                self.missing = held ? 0 : self.missing + 1
                 guard self.missing < 3, ProcessInfo.processInfo.systemUptime - started < 119 else {
                     self.reset()
                     return

@@ -225,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ n: Notification) {
         hotkey?.reset()
+        state.stopListening()
         state.mic.stop()
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
@@ -445,7 +446,7 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
     let d=UserDefaults.standard
-    d.register(defaults:["provider":"Local","model":LocalRuntime.model,"speechModel":LocalSpeechModel.defaultID,"voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
+    d.register(defaults:["provider":"Local","model":LocalRuntime.model,"speechModel":BrainLaunch.Voice.nativeDoubao,"voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
     if d.string(forKey: "provider") == "Local" {
         d.set(LocalRuntime.model, forKey: "model")
         d.removeObject(forKey: "disableLocalVL")

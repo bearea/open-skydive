@@ -376,7 +376,11 @@ final class AppState: ObservableObject {
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
         let savedSpeech = d.string(forKey: "speechModel")
-        speechModel = savedSpeech == BrainLaunch.Voice.doubao ? BrainLaunch.Voice.doubao : (LocalSpeechModel.named(savedSpeech)?.id ?? "")
+        if let savedSpeech, [BrainLaunch.Voice.doubao, BrainLaunch.Voice.nativeDoubao].contains(savedSpeech) {
+            speechModel = savedSpeech
+        } else {
+            speechModel = LocalSpeechModel.named(savedSpeech)?.id ?? ""
+        }
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -483,12 +487,14 @@ final class AppState: ObservableObject {
     /// True only when the connected brain reported that the voice stays on
     /// this Mac: what the disclosure says, and what drops the Live model's
     /// company from the recipients. The setting alone never counts.
-    var usesDoubao: Bool { !voiceLocal && speechModel == BrainLaunch.Voice.doubao }
+    var usesNativeDoubao: Bool { !voiceLocal && speechModel == BrainLaunch.Voice.nativeDoubao }
+    var usesDoubao: Bool { usesNativeDoubao || (!voiceLocal && speechModel == BrainLaunch.Voice.doubao) }
     var voiceStaysLocal: Bool { !usesDoubao && BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
 
     /// "Voice stays on this Mac" turned on or off: Live streams the microphone
     /// to its model, so turning it on ends Live; then restart our brain.
     func setVoiceLocal(_ on: Bool) {
+        stopListening()
         voiceLocal = on
         if on { speechModel = "" }
         if on && live { endLive(notify: true) }
@@ -497,8 +503,9 @@ final class AppState: ObservableObject {
 
     /// Select one of the installed on-device models, or empty for cloud STT.
     func setSpeechModel(_ id: String) {
-        guard id.isEmpty || id == BrainLaunch.Voice.doubao || LocalSpeechModel.named(id) != nil else { return }
+        guard id.isEmpty || id == BrainLaunch.Voice.nativeDoubao || id == BrainLaunch.Voice.doubao || LocalSpeechModel.named(id) != nil else { return }
         guard speechModel != id || voiceLocal else { return }
+        stopListening()
         voiceLocal = false
         speechModel = id
         if !id.isEmpty && live { endLive(notify: true) }
@@ -545,6 +552,9 @@ final class AppState: ObservableObject {
         let textOnlyDecider = configuredDecider.split(separator: ":", maxSplits: 1).first?.lowercased() == "nemotron"
             ? Disclosure.deciderCompany(configuredDecider) : nil
         let recipients = textOnlyDecider.map { recipient in shownRecipients.filter { $0 != recipient } } ?? shownRecipients
+        if usesNativeDoubao && recipients == ["豆包语音"] {
+            return "由原生豆包输入法录音和转写，可能使用豆包云端服务。Local Skydive 在本机处理提交的指令。"
+        }
         if usesDoubao && recipients == ["豆包语音"] {
             return "使用豆包输入法的非官方接口转写语音。音频和原生热词（含个人学习词和常用语）会发往豆包。屏幕和应用列表不会发给豆包。转写失败时由本机千问接手。可在 Voice 中切换为本地识别。"
         }
@@ -561,6 +571,7 @@ final class AppState: ObservableObject {
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
+        if usesNativeDoubao && bundledCommands { return "原生豆包输入法转写 · 本机执行指令" }
         if usesDoubao && bundledCommands { return "豆包云端语音转写 · 本机执行指令" }
         return Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
@@ -1070,6 +1081,44 @@ final class AppState: ObservableObject {
     private(set) var heldDuration = 0.0
 
     let controlRelease = ControlReleaseDelay()
+    private var nativeVoice: NativeDoubao?
+
+    private func startNativeVoice() {
+        guard nativeVoice == nil else { return }
+        let input = NativeDoubao()
+        nativeVoice = input
+        session?.stopSpeaking()
+        purple.resetProgress()
+        purple.words = ""
+        purple.notice = ""
+        listening = true
+        purple.update()
+        input.start(in: purple.panel, preview: { text in
+            purple.words = text
+            purple.update()
+        }, completion: { [weak self, weak input] text, notice in
+            guard let self, self.nativeVoice === input else { return }
+            self.nativeVoice = nil
+            self.controlHeld = false
+            self.listening = false
+            self.transcribing = false
+            purple.words = ""
+            purple.notice = notice ?? ""
+            if let text, self.status == .connected, self.current == nil, self.usesNativeDoubao {
+                purple.words = text
+                purple.stage = "Brain · 正在解析指令"
+                self.ask(text)
+            }
+            purple.update()
+        })
+    }
+
+    private func finishNativeVoice() {
+        controlHeld = false
+        transcribing = true
+        nativeVoice?.release()
+        purple.update()
+    }
 
     func resumeControlTalk() -> Bool {
         guard controlHeld, controlRelease.isPending else { return false }
@@ -1093,6 +1142,7 @@ final class AppState: ObservableObject {
             stopListening()
             return
         }
+        if nativeVoice != nil { finishNativeVoice(); return }
         let generation = voiceGeneration
         controlRelease.schedule { [weak self] in
             guard let self, self.voiceGeneration == generation, self.controlHeld, self.listening else { return }
@@ -1130,6 +1180,7 @@ final class AppState: ObservableObject {
 
     func toggleVoice(){
         if live { setLive(false) }
+        else if nativeVoice != nil && !controlHeld && !transcribing { finishNativeVoice() }
         else if waitingForVoice || listening { stopListening() }
         else if transcribing { stop() }
         else { startListening() }
@@ -1143,6 +1194,7 @@ final class AppState: ObservableObject {
             if status != .connecting { connect() }
             return
         }
+        if usesNativeDoubao { startNativeVoice(); return }
         if MicStreamer.permission == .notDetermined {
             waitingForVoice = true
             let ticket = voiceGeneration
@@ -1229,6 +1281,7 @@ final class AppState: ObservableObject {
         controlHeld = false
         waitingForVoice = false
         voiceGeneration = UUID()
+        if let nativeVoice { nativeVoice.cancel(); return }
         guard listening, !live else { return }
         listening = false
         mic.onChunk = nil

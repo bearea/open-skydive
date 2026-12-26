@@ -236,6 +236,7 @@ public enum BrainLaunch {
             self.language = language
         }
 
+        public static let nativeDoubao = "doubao:native"
         public static let doubao = "doubao:ime"
         public static let localSTT = "whisper-local"
         public static let localURL = "http://127.0.0.1:8178/v1"
@@ -252,7 +253,7 @@ public enum BrainLaunch {
         public var serveArguments: [String] {
             var out: [String] = []
             if local { out += ["--stt", Self.localSTT] }
-            else if localModel == Self.doubao || LocalSpeechModel.named(localModel) != nil { out += ["--stt", localModel] }
+            else if localModel == Self.nativeDoubao || localModel == Self.doubao || LocalSpeechModel.named(localModel) != nil { out += ["--stt", localModel] }
             if Self.languages.contains(where: { $0.code == language && !$0.code.isEmpty }) {
                 out += ["--stt-language", language]
             }

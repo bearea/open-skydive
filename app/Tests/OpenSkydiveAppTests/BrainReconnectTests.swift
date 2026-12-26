@@ -133,3 +133,15 @@ private func localState() -> AppState {
     #expect(!state.shownRecipients.contains("豆包语音"))
     #expect(state.brainArguments.contains(LocalSpeechModel.defaultID))
 }
+
+@MainActor @Test func nativeDoubaoIsSeparateFromReverseAndOfflineSpeech() {
+    let state = localState()
+    for id in [BrainLaunch.Voice.nativeDoubao, BrainLaunch.Voice.doubao,
+               LocalSpeechModel.defaultID, BrainLaunch.Voice.nativeDoubao] {
+        state.setSpeechModel(id)
+        #expect(state.usesNativeDoubao == (id == BrainLaunch.Voice.nativeDoubao))
+        #expect(state.usesDoubao == (id != LocalSpeechModel.defaultID))
+        #expect(state.brainArguments.contains(id))
+        #expect(state.shownRecipients.contains("豆包语音") == state.usesDoubao)
+    }
+}

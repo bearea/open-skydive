@@ -236,8 +236,9 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     update()
   }
   @objc func button(_ b: NSButton) {
-    dismissInput()
     let app = AppState.shared
+    // Keep the native text client focused until the IME commits the final result.
+    if !app.usesNativeDoubao || !app.listening { dismissInput() }
     if b.tag == 2 && !app.listening && !app.live { app.stop() } else { app.toggleVoice() }
   }
   var notice = ""
@@ -308,6 +309,8 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       detail = app.label == .thinking ? "正在思考" : "正在执行"
     } else if app.transcribing {
       detail = "正在转写"
+    } else if app.usesNativeDoubao && mic {
+      detail = app.controlHeld ? "豆包正在聆听，松开发送" : "豆包正在聆听，点击结束"
     } else if app.controlRelease.isPending {
       detail = "正在收尾录音…"
     } else if app.controlHeld {
@@ -383,7 +386,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     field.frame = CGRect(x: 18, y: barHeight - 34, width: w - (hasStop ? 102 : 66), height: 22)
     record.frame = CGRect(x: w - (hasStop ? 75 : 43), y: barHeight - 38, width: 32, height: 30)
-    let tip = "按住 Control 说话，松开发送。点击麦克风切换连续监听。"
+    let tip = app.usesNativeDoubao ? "按住 Control 说话，松开发送。也可点击开始和结束录音。" : "按住 Control 说话，松开发送。点击麦克风切换连续监听。"
     record.toolTip = tip
     record.setAccessibilityLabel(tip)
     flower.frame = CGRect(x: 112, y: 38, width: 68, height: 68)
