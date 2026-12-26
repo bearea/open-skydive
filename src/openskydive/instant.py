@@ -120,6 +120,19 @@ _CALCULATE = re.compile(
 )
 
 
+_BAIDU = re.compile(
+    r"(?:请|麻烦)?(?:帮我|给我)?(?:(?:使用|用|打开)?(?:浏览器|谷歌浏览器|(?:谷歌|Google)?Chrome(?:浏览器)?)[，,]?)?"
+    r"(?:打开|访问)(?:一下)?百度(?:首页|官网|网站)?[。！]*",
+    re.I,
+)
+
+
+def baidu_homepage(text: str) -> Intent | None:
+    if len(text) <= 100 and len(text.strip().splitlines()) == 1 and _BAIDU.fullmatch(re.sub(r"\s+", "", _clean(text))):
+        return Intent("open", text="https://www.baidu.com/")
+    return None
+
+
 def calculator(text: str) -> Intent | None:
     match = _CALCULATE.fullmatch("".join(unicodedata.normalize("NFKC", text).split()))
     if not match:

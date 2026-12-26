@@ -199,6 +199,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = OpenSkydive.capabilities
         c.append("calculator.ax")
+        c.append("chrome.baidu")
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }

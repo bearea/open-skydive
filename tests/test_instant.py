@@ -582,3 +582,26 @@ def test_calculator_keys_are_targeted_and_acknowledged(monkeypatch):
             await until(ws, "task.updated", state="done")
 
     asyncio.run(run())
+
+
+def test_baidu_homepage_requires_a_complete_navigation_request():
+    for text in ["浏览器打开百度", "用谷歌浏览器打开百度首页。", "打开浏览器，打开百度", "打开百度", "Chrome 打开百度"]:
+        assert instant.baidu_homepage(text).text == "https://www.baidu.com/"
+    for text in ["不要打开百度", "打开百度网盘", "打开百度搜索天气", "Safari打开百度", "打开百度后发消息", "打开百度.com"]:
+        assert instant.baidu_homepage(text) is None
+
+
+def test_baidu_background_navigation_is_one_acknowledged_command(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", provider="rapid-mlx:local", decider="local") as (ws, s):
+            s.platform = "macos"
+            s.capabilities.add("chrome.baidu")
+            await send(ws, "input.text.append", text="浏览器打开百度")
+            cmd = (await asyncio.wait_for(until(ws, "computer.commands"), 2))["cmds"][0]
+            assert cmd["line"] == 'open "https://www.baidu.com/"'
+            await ack(ws, cmd)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())

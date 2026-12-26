@@ -13,6 +13,8 @@ import Testing
         let e = Executor(mode: mode, targetApp: target)
         e.resolveOpen = { name in
             switch name.lowercased() {
+            case "https://www.baidu.com/":
+                return .homepage(url: URL(string: name)!, browserPath: "/Applications/Google Chrome.app")
             case "safari": return .app(path: "/Applications/Safari.app")
             case "fixtureapp": return .app(path: "/tmp/FixtureApp.app")
             case "downloads": return .folder(path: "/Homes/me/Downloads")
@@ -24,6 +26,20 @@ import Testing
             return nil
         }
         return e
+    }
+
+    @Test func homepageHonorsModeAndBrowserScope() {
+        let opens = Opens()
+        let cmd = Command.open(target: "https://www.baidu.com/")
+        #expect(executor(.dryRun, opens: opens).execute(cmd, mapping: nil).ok)
+        #expect(!executor(.guide, opens: opens).execute(cmd, mapping: nil).ok)
+        #expect(!executor(.background, target: "Safari", opens: opens).execute(cmd, mapping: nil).ok)
+        #expect(opens.calls.isEmpty)
+        for mode in [InputMode.background, .drive] {
+            let e = executor(mode, target: "Google Chrome", opens: opens)
+            #expect(e.execute(cmd, mapping: nil).ok)
+        }
+        #expect(opens.calls.map(\.1) == [false, true])
     }
 
     @Test func openFollowsTheMode() {

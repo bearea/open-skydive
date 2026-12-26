@@ -1,6 +1,6 @@
 import Foundation
 
-/// What `open "name"` means on this Mac: a plain folder or an app.
+/// What `open "name"` means on this Mac: a plain folder, an app or an approved homepage.
 ///
 /// Pure: the file system is injected, so tests need no real apps. Paths
 /// resolve only to existing plain folders (never a file, a package or a
@@ -11,6 +11,7 @@ import Foundation
 public enum OpenTarget: Equatable, Sendable {
     case folder(path: String)
     case app(path: String)
+    case homepage(url: URL, browserPath: String)
 
     /// Spoken folder names -> path under the home folder ("" = home itself),
     /// or an absolute path.

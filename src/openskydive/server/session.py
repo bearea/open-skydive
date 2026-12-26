@@ -779,6 +779,9 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if key is None and provider is None and not (self.check_steps or check_steps):
+            if "chrome.baidu" in self.capabilities and resolve_platform(self.platform) == "macos":
+                if homepage := instant.baidu_homepage(text):
+                    return self.start_instant(text, homepage, mode, decider, user=user)
             if "calculator.ax" in self.capabilities and resolve_platform(self.platform) == "macos":
                 if calculation := instant.calculator(text):
                     return self.start_instant(text, calculation, mode, decider, user=user)

@@ -459,6 +459,11 @@ public final class Executor {
     /// Name -> app or folder on this Mac (OpenTarget), else a running app by
     /// name or bundle id. Replaceable in tests.
     public var resolveOpen: (String) -> OpenTarget? = { name in
+        // Only this exact public homepage is a web target. Never forward arbitrary schemes or queries.
+        if name == "https://www.baidu.com/", let url = URL(string: name) {
+            guard let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else { return nil }
+            return .homepage(url: url, browserPath: chrome.path)
+        }
         let fm = FileManager.default
         let isFolder: (String) -> Bool = { p in
             var dir: ObjCBool = false
@@ -484,6 +489,11 @@ public final class Executor {
         switch target {
         case .app(let path):
             ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { _, e in
+                failed = e != nil
+                done.signal()
+            }
+        case .homepage(let url, let browserPath):
+            ws.open([url], withApplicationAt: URL(fileURLWithPath: browserPath), configuration: cfg) { _, e in
                 failed = e != nil
                 done.signal()
             }
@@ -518,14 +528,20 @@ public final class Executor {
         if mode == .guide { return fail(Self.guideRefusal) }
         guard let target = resolveOpen(name) else { return fail("open_not_found") }
         let kind: String
+        let appPath: String?
         switch target {
         case .app(let path):
             kind = "app"
-            if !isTargetApp(path) { return fail("off_target_app") }
+            appPath = path
+        case .homepage(_, let path):
+            kind = "homepage"
+            appPath = path
         case .folder:
             kind = "folder"
+            appPath = nil
             if targetApp != nil { return fail("off_target_app") }
         }
+        if let appPath, !isTargetApp(appPath) { return fail("off_target_app") }
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
@@ -536,7 +552,7 @@ public final class Executor {
         // "Safari"` came back as no_target_app, or went to the app used before.
         // The app just opened is now the one that receives pointless commands
         // (keys, typing) until a click names another.
-        if mode == .background, case .app(let path) = target, held.isEmpty, let pid = runningPID(path) {
+        if mode == .background, let path = appPath, held.isEmpty, let pid = runningPID(path) {
             lastPID = pid
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
