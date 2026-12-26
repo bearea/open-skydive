@@ -116,3 +116,11 @@ import Testing
     try await Task.sleep(nanoseconds: 700_000_000)
     #expect(submissions == [2])
 }
+
+@Test func recordingSubtitleKeepsMicrophoneVisibleDuringTranscription() {
+    let device = "AirPods"
+    #expect(PurpleAssistant.recordingSubtitle(device: device, spoken: false, detail: "正在录音") == "麦克风 · AirPods")
+    #expect(PurpleAssistant.recordingSubtitle(device: device, spoken: true, detail: "正在收尾录音…") == "AirPods · 正在收尾录音…")
+    #expect(PurpleAssistant.recordingSubtitle(device: nil, spoken: true, detail: "正在转写") == "正在转写")
+    #expect(PurpleAssistant.recordingSubtitle(device: nil, spoken: false, detail: "已停止") == nil)
+}

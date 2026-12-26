@@ -238,7 +238,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
   @objc func button(_ b: NSButton) {
     dismissInput()
     let app = AppState.shared
-    if b.tag == 2 && !app.listening { app.stop() } else { app.toggleVoice() }
+    if b.tag == 2 && !app.listening && !app.live { app.stop() } else { app.toggleVoice() }
   }
   var notice = ""
   var stage = ""
@@ -283,11 +283,16 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     update()
   }
+  static func recordingSubtitle(device: String?, spoken: Bool, detail: String) -> String? {
+    guard let device, !device.isEmpty else { return spoken ? detail : nil }
+    return spoken ? "\(device) · \(detail)" : "麦克风 · \(device)"
+  }
+
   func update() {
     guard dragOffset == nil else { return }
     let app = AppState.shared
     hidden = !app.showBuddy
-    let mic = app.listening
+    let mic = app.listening || app.live
     let voice = (mic || app.transcribing) && !editing
     let busy = app.label == .thinking || app.label == .working
     let detail: String
@@ -316,9 +321,12 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     label.stringValue = spoken ? words : detail
     label.lineBreakMode = spoken ? .byTruncatingHead : .byTruncatingTail
     label.font = .systemFont(ofSize: 14.5, weight: .medium)
-    subtitle.stringValue = detail
-    subtitle.toolTip = detail
-    label.toolTip = spoken ? words + " · " + detail : detail
+    let device = mic && !editing ? app.mic.activeInputName : nil
+    let secondary = Self.recordingSubtitle(device: device, spoken: spoken, detail: detail)
+    subtitle.stringValue = secondary ?? ""
+    subtitle.toolTip = secondary
+    subtitle.lineBreakMode = device == nil ? .byTruncatingTail : .byTruncatingMiddle
+    label.toolTip = [label.stringValue, secondary].compactMap { $0 }.joined(separator: " · ")
     let light = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
     let ink =
       light ? NSColor.black.withAlphaComponent(0.84) : NSColor.white.withAlphaComponent(0.95)
@@ -362,7 +370,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     field.isHidden = voice || spoken
     record.isHidden = hasStop
     label.isHidden = !field.isHidden
-    subtitle.isHidden = !spoken
+    subtitle.isHidden = secondary == nil
     halt.isHidden = !hasStop
     glass.frame = CGRect(x: 0, y: barHeight - 46, width: w, height: 46)
     glass.layer?.cornerRadius = 23
@@ -380,7 +388,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     record.setAccessibilityLabel(tip)
     flower.frame = CGRect(x: 112, y: 38, width: 68, height: 68)
     let textWidth: CGFloat = 230
-    label.frame = CGRect(x: 18, y: spoken ? 21 : 13, width: textWidth, height: 20)
+    label.frame = CGRect(x: 18, y: secondary != nil ? 21 : 13, width: textWidth, height: 20)
     subtitle.frame = CGRect(x: 18, y: 5, width: textWidth, height: 16)
     halt.frame = CGRect(x: w - 43, y: 7, width: 32, height: 32)
     if hidden && panel.isVisible { panel.orderOut(nil) }

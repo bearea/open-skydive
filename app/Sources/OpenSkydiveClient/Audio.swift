@@ -176,6 +176,8 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
     private var invalidNative = false
     public var onLevel: ((Double) -> Void)?
     public private(set) var running = false
+    /// The input attached to the running session, including any default-device fallback.
+    public private(set) var activeInputName: String?
     /// Core Audio device to open; nil = the system default input.
     public var deviceID: UInt32?
 
@@ -211,6 +213,7 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         }
         self.output = output
         self.capture = capture
+        activeInputName = input.device.localizedName
         running = true
     }
 
@@ -223,6 +226,7 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         samples.sync {} // drain the last conversion before flushing the tail
         self.output = nil
         self.capture = nil
+        activeInputName = nil
         running = false
         if !nativePending.isEmpty && !invalidNative {
             onNativeChunk?(MicrophoneChunk(data: nativePending, rate: nativeRate, width: nativeWidth))
