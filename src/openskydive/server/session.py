@@ -153,7 +153,7 @@ def failure_message(result) -> str:
     return text[:300]
 
 
-# Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
+# Longest push to talk transcribed (duration measured at the capture rate); also DeepSeek's cap.
 MAX_TALK_S = 120
 
 
@@ -179,6 +179,7 @@ class Session:
         self.serial = 0
         self.pending = {}
         self.audio = bytearray()
+        self.audio_format = (24000, 2)
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.job = None
@@ -377,13 +378,23 @@ class Session:
                 raise ValueError("invalid PCM16")
             self.live.feed_audio(payload)
             return
-        if kind == 2:
-            if len(payload) % 2:
+        if kind in (2, 4):
+            rate, width = 24000, 2
+            if kind == 4:
+                if self.live is not None or self.cfg.stt != doubao.SPEC or len(payload) <= 3:
+                    raise ValueError("unexpected native microphone frame")
+                rate, width = struct.unpack_from(">HB", payload)
+                payload = payload[3:]
+                if rate not in doubao.OPUS_RATES or width not in (2, 4):
+                    raise ValueError("unsupported microphone format")
+            if len(payload) % width or (self.audio and self.audio_format != (rate, width)):
+                self.audio_overflow = True
                 self.audio.clear()
-                raise ValueError("invalid PCM16")
+                raise ValueError("invalid or mixed PCM format")
+            self.audio_format = (rate, width)
             if self.audio_overflow:
                 return  # past the cap: dropped until input.audio.end, which says so
-            if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
+            if len(self.audio) + len(payload) > rate * width * MAX_TALK_S:
                 # Not an invalid event: the user just talked long. Nothing of
                 # this recording is transcribed or sent anywhere.
                 self.audio.clear()
@@ -394,14 +405,14 @@ class Session:
                 if self.doubao_stream is not None:
                     if not self.doubao_stream.task.done():
                         self.doubao_stream.queue.put_nowait(payload)
-                elif heard_speech(payload, 24000):
+                elif (doubao.float_speech(payload) if width == 4 else heard_speech(payload, rate)):
                     utterance = self.utterance_id
 
                     async def preview(text):
                         if self.utterance_id == utterance:
                             await self.emit("live.transcript", role="user", text=text, final=False)
 
-                    self.doubao_stream = doubao.Stream(preview)
+                    self.doubao_stream = doubao.Stream(preview, rate, width)
                     self.doubao_stream.queue.put_nowait(bytes(self.audio))
                 return
             if (self.cfg.stt in CAPTION_MODELS and len(self.audio) - self.caption_at >= 30720
@@ -502,9 +513,10 @@ class Session:
                         released = asyncio.get_running_loop().time()
                         text = await stream.finish()
                         wait_ms = round((asyncio.get_running_loop().time() - released) * 1000)
-                        log(f"ASR doubao rate={doubao.RATE} second_pass={getattr(stream, 'second_pass', False)} "
+                        log(f"ASR doubao rate={stream.rate} width={stream.width} decode={doubao.DECODE_RATE} "
+                            f"second_pass={getattr(stream, 'second_pass', False)} "
                             f"final={getattr(stream, 'final_received', False)} wait_ms={wait_ms} "
-                            f"pcm_ms={len(pcm) // 48} has_text={bool(text)}")
+                            f"pcm_ms={1000 * len(pcm) // (stream.rate * stream.width)} has_text={bool(text)}")
                     except Exception as exc:
                         code = exc.code if isinstance(exc, doubao.RecognitionError) else None
                         log(f"ASR doubao error={type(exc).__name__} code={code} fallback=qwen3-asr")
@@ -513,7 +525,7 @@ class Session:
                         from .speech_vocab import vocabulary
                         local = LocalTranscription(QWEN_ASR, self.cfg.stt_language)
                         local.hotwords = vocabulary(self.app_names)
-                        text = await local.transcribe(pcm, 24000)
+                        text = await local.transcribe(doubao.fallback_pcm16(pcm, stream.width), stream.rate)
             else:
                 text = await self.command_stt(partial).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):

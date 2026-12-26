@@ -4,6 +4,7 @@ The Brain owns the gateway. Only speech starts a remote session. No local
 listening port, recorded audio files, IME process or external checkout needed.
 """
 
+import array
 import asyncio
 import ctypes as ct
 import ctypes.util
@@ -23,11 +24,25 @@ SPEC = "doubao:ime"
 STATE = Path.home() / "Library/Application Support/Local Skydive/Doubao"
 
 
-# Local Skydive sends 24 kHz, mono, little-endian PCM16. One Opus
-# packet covers 20 ms. Encode that stream directly without resampling it.
-RATE = 24_000
-FRAME_SAMPLES = RATE // 50
-FRAME_BYTES = FRAME_SAMPLES * 2
+# Opus input and output rates are independent. The microphone clock sets
+# packet size; the remote recognizer decodes the same 20 ms at 16 kHz.
+DECODE_RATE = 16_000
+OPUS_RATES = (8000, 12000, 16000, 24000, 48000)
+
+
+def float_speech(data):
+    samples = array.array("f")
+    samples.frombytes(data)
+    return bool(samples) and sum(x * x for x in samples) > len(samples) * 10 ** (-55 / 10)
+
+
+def fallback_pcm16(data, width):
+    if width == 2:
+        return data
+    # Only the offline fallback needs signed 16-bit samples.
+    import numpy as np
+
+    return np.clip(np.frombuffer(data, dtype="<f4") * 32768, -32768, 32767).astype("<i2").tobytes()
 
 
 def ime_user_agent():
@@ -58,6 +73,7 @@ class Gateway:
         lib.opus_encoder_create.argtypes = [ct.c_int, ct.c_int, ct.c_int, ct.POINTER(ct.c_int)]
         lib.opus_encoder_create.restype = ct.c_void_p
         lib.opus_encode.argtypes = [ct.c_void_p, ct.c_char_p, ct.c_int, ct.c_char_p, ct.c_int]
+        lib.opus_encode_float.argtypes = lib.opus_encode.argtypes
         lib.opus_encoder_destroy.argtypes = [ct.c_void_p]
         cfg = json.loads((STATE / "mac-settings.json").read_text())
         identity = json.loads((STATE / "mac-identity.json").read_text())
@@ -68,7 +84,7 @@ class Gateway:
 
     def session(self):
         return {
-            "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": RATE},
+            "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": DECODE_RATE},
             "enable_punctuation": True,
             "enable_speech_rejection": False,
             "extra": {
@@ -106,7 +122,11 @@ class RecognitionError(RuntimeError):
 
 
 class Stream:
-    def __init__(self, preview):
+    rate = 24000
+    width = 2
+
+    def __init__(self, preview, rate=24000, width=2):
+        self.rate, self.width = rate, width
         self.queue = asyncio.Queue()
         self.second_pass = False
         self.final_received = False
@@ -116,7 +136,10 @@ class Stream:
     async def send(self, ws, rid):
         lib = gateway.lib
         err = ct.c_int()
-        encoder = lib.opus_encoder_create(RATE, 1, 2049, ct.byref(err))
+        frame_samples = self.rate // 50
+        frame_bytes = frame_samples * self.width
+        encode = lib.opus_encode_float if self.width == 4 else lib.opus_encode
+        encoder = lib.opus_encoder_create(self.rate, 1, 2049, ct.byref(err))
         if not encoder or err.value:
             raise RuntimeError("Opus encoder unavailable")
         output = ct.create_string_buffer(4096)
@@ -125,7 +148,7 @@ class Stream:
 
         async def audio(frame, last):
             nonlocal index
-            size = lib.opus_encode(encoder, frame, FRAME_SAMPLES, output, len(output))
+            size = encode(encoder, frame, frame_samples, output, len(output))
             if size <= 0:
                 raise RuntimeError("Opus encoding failed")
             extra = {"finish_audio": True, "force_twopass": True} if last else {}
@@ -146,10 +169,10 @@ class Stream:
             while (chunk := await self.queue.get()) is not None:
                 pending.extend(chunk)
                 # Carry partial frames across arbitrary microphone buffer boundaries.
-                while len(pending) >= FRAME_BYTES:
-                    await audio(bytes(pending[:FRAME_BYTES]), False)
-                    del pending[:FRAME_BYTES]
-            await audio(bytes(pending).ljust(FRAME_BYTES, b"\0"), True)
+                while len(pending) >= frame_bytes:
+                    await audio(bytes(pending[:frame_bytes]), False)
+                    del pending[:frame_bytes]
+            await audio(bytes(pending).ljust(frame_bytes, b"\0"), True)
             await ws.send(request("FinishSession", gateway.token, rid))
         finally:
             lib.opus_encoder_destroy(encoder)

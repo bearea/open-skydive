@@ -1,5 +1,6 @@
 import asyncio
 import json
+import struct
 
 import pytest
 
@@ -99,16 +100,22 @@ def test_latest_ime_version_refreshes(monkeypatch):
     assert doubao.ime_user_agent() == "LocalSkydive"
 
 
-def test_ime_pcm_and_vocabulary(monkeypatch):
+@pytest.mark.parametrize("rate,width", [(24000, 2), (24000, 4), (48000, 4), (48000, 2)])
+def test_ime_pcm_and_vocabulary(monkeypatch, rate, width):
     frames = []
 
     class Encoder:
-        def opus_encoder_create(self, rate, channels, *_):
-            assert (rate, channels) == (24000, 1)
+        def opus_encoder_create(self, clock, channels, *_):
+            assert (clock, channels) == (rate, 1)
             return 1
 
         def opus_encode(self, encoder, data, samples, *_):
-            assert samples == 480
+            assert width == 2 and samples == rate // 50
+            frames.append(data)
+            return 1
+
+        def opus_encode_float(self, encoder, data, samples, *_):
+            assert width == 4 and samples == rate // 50
             frames.append(data)
             return 1
 
@@ -123,18 +130,20 @@ def test_ime_pcm_and_vocabulary(monkeypatch):
     g.device, g.rate, g.token, g.lib = "test", 1, "test", Encoder()
     monkeypatch.setattr(doubao, "gateway", g)
     assert "disable_user_words" not in g.session()["extra"]
-    assert g.session()["audio_info"]["sample_rate"] == 24000
-    pcm = bytes(range(256)) * 8
+    assert g.session()["audio_info"]["sample_rate"] == 16000
+    n = rate // 50 * width
+    pcm = (bytes(range(256)) * 40)[: 2 * n + 64]
 
     async def run():
         stream = object.__new__(doubao.Stream)
+        stream.rate, stream.width = rate, width
         stream.queue = asyncio.Queue()
         for chunk in (pcm[:400], pcm[400:], None):
             stream.queue.put_nowait(chunk)
         await stream.send(Socket(), "test")
 
     asyncio.run(run())
-    assert frames == [pcm[:960], pcm[960:1920], pcm[1920:].ljust(960, b"\0"), None]
+    assert frames == [pcm[:n], pcm[n : 2 * n], pcm[2 * n :].ljust(n, b"\0"), None]
 
 
 @pytest.mark.parametrize("final", [True, False])
@@ -159,3 +168,35 @@ def test_final_beats_stale_preview_and_interim_alone_never_executes(monkeypatch,
     else:
         with pytest.raises(doubao.RecognitionError):
             asyncio.run(stream.results(None))
+
+
+@pytest.mark.parametrize("rate", [24000, 48000])
+def test_native_floats_reach_doubao_unchanged(monkeypatch, rate):
+    header = struct.pack(">HB", rate, 4)
+    quiet = bytes(rate // 25 * 4)
+    voice = struct.pack("<f", 0.25) * (rate // 25)
+    captured = []
+
+    async def recognize(self):
+        assert self.rate == rate and self.width == 4
+        while (part := await self.queue.get()) is not None:
+            captured.append(part)
+        return "打开音乐"
+
+    monkeypatch.setattr(doubao.Stream, "run", recognize)
+
+    async def run():
+        async with client(
+            stt=doubao.SPEC, provider="local-commands:qwen3-0.6b", decider="local", app_names={"音乐": "QQMusic"}
+        ) as (ws, s):
+            s.capabilities.update({"commands.only", "app.control"})
+            await ws.send(HEADER.pack(4, 1, 1) + header + quiet)
+            await ws.send(HEADER.pack(4, 2, 2) + header + voice)
+            await send(ws, "input.audio.end")
+            await until(ws, "live.transcript", final=True, text="打开音乐")
+            cmd = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, cmd)
+            await until(ws, "task.updated", state="done")
+            assert b"".join(captured) == quiet + voice
+
+    asyncio.run(asyncio.wait_for(run(), 5))
