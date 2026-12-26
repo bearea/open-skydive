@@ -215,9 +215,15 @@ def app_action(text: str, names: dict[str, str]) -> Intent | None:
         action, name = ("activate" if m[1] == "switch to" else m[1]), "".join(m[2].split())
     else:
         return None
+    # Dictation can insert a sentence boundary between the verb and the app.
+    # Still require the entire remainder to match a single installed name.
+    name = name.lstrip("。.,")
     target = names.get(name)
     if not target and action in ("close", "minimize", "restore"):
         target = names.get(re.sub(r"的?窗口$", "", name))
+    if not target and action == "minimize" and re.sub(r"的?窗口$", "", name) == "codex":
+        # Never turn closing or quitting Codex into quitting its host.
+        target = names.get("chatgptcodex")
     return Intent("app", text=f"{action} {target}") if target else None
 
 

@@ -81,6 +81,11 @@ struct MacAppCatalog {
             if let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
                 names.append(display)
             }
+            // The embedded command-line helper has no window of its own.
+            if url.lastPathComponent == "ChatGPT.app",
+               fm.fileExists(atPath: url.appendingPathComponent("Contents/Resources/codex-cli/CodexCLI.app").path) {
+                names.append("ChatGPT Codex")
+            }
             return Entry(url: url, names: names)
         })
     }

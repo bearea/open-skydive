@@ -696,3 +696,13 @@ def test_music_transport(action, phrases):
     for phrase in ["别播放音乐", "不要切歌", "上一首是什么", "暂停下载", "下一首然后退出", "播放音乐了吗", "换一首歌吗"]:
         assert instant.app_action(phrase, names) is None
     assert instant.app_action("换首歌", {}) is None
+
+
+def test_dictated_minimize_embedded_codex():
+    catalog = {"chatgptcodex": "ChatGPT", "微信": "WeChat"}
+    assert instant.app_action("最小化。Codex。", catalog).text == "minimize ChatGPT"
+    assert instant.app_action("最小化，微信。", catalog).text == "minimize WeChat"
+    assert instant.app_action("退出Codex", catalog) is None
+    assert instant.app_action("最小化。Codex。", {}) is None
+    catalog["codex"] = "Codex"
+    assert instant.app_action("最小化。Codex。", catalog).text == "minimize Codex"
