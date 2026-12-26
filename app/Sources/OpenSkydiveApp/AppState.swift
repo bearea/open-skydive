@@ -125,11 +125,11 @@ final class AppState: ObservableObject {
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
-            if mode != oldValue, let active = session {
-                active.close()
-                session = nil
-                status = .off
-            }
+            guard mode != oldValue, session != nil || status != .off else { return }
+            // Never carry queued actions from a preview into a mode that can act.
+            pendingText.removeAll()
+            waitingForVoice = false
+            connect()
         }
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
@@ -639,13 +639,42 @@ final class AppState: ObservableObject {
     // MARK: - Session
 
     private var connectionAttempt = UUID()
+    private(set) var retryCount = 0
+    @Published private(set) var waitingForVoice = false
+
+    func connectionFailed(_ why: String) {
+        session = nil
+        status = .unreachable(why)
+        label = .idle
+        if listening { stopListening() }
+        if live { endLive(notify: false) }
+        failPending(why)
+        guard shouldRetryBrain, retryCount < 5, why != "Drive requires Input Monitoring" else { return }
+        let attempt = connectionAttempt
+        let delay = 1 << retryCount
+        retryCount += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(delay)) { [weak self] in
+            guard let self, self.connectionAttempt == attempt, self.shouldRetryBrain,
+                  case .unreachable = self.status else { return }
+            self.connect(retrying: true)
+        }
+    }
+
+    private var shouldRetryBrain: Bool {
+        autoStartBrain && disclosureAccepted && BrainLaunch.localEndpoint(brainURL) != nil
+    }
 
     /// Start the local brain if needed (and allowed), then open the session.
-    func connect() {
+    func connect() { connect(retrying: false) }
+
+    private func connect(retrying: Bool) {
+        if !retrying { retryCount = 0 }
         let attempt = UUID()
         connectionAttempt = attempt
         session?.close()
         session = nil
+        if listening { stopListening() }
+        label = .idle
         brainReportsVoiceLocal = nil  // the next brain says for itself
         // Nothing is captured or sent before the user accepted the disclosure.
         guard disclosureAccepted else {
@@ -684,8 +713,7 @@ final class AppState: ObservableObject {
                 self.openSession(at: url)
             case .failed(let why):
                 self.brainNote = why
-                self.status = .unreachable(why)
-                self.failPending(why)
+                self.connectionFailed(why)
             }
         }
     }
@@ -733,6 +761,7 @@ final class AppState: ObservableObject {
     }
 
     func failPending(_ why: String) {
+        waitingForVoice = false
         pendingText.removeAll()
         if demo == .running {
             demo = .failed(why)
@@ -779,6 +808,7 @@ final class AppState: ObservableObject {
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             purple.notice=""
+            self.retryCount = 0
             self.status = .connected
             self.brainSession = created.session
             self.brainReportsVoiceLocal = created.voice_local
@@ -787,6 +817,10 @@ final class AppState: ObservableObject {
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
+            if self.waitingForVoice {
+                self.waitingForVoice = false
+                self.startListening()
+            }
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
             if self.live && !self.voiceLocal && !self.voiceStaysLocal {
                 s.startLive(provider: LiveProviders.forApp(self.liveProvider))
@@ -810,9 +844,7 @@ final class AppState: ObservableObject {
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
-            self.status = .unreachable(why)
-            self.failPending(why)
-            if self.live { self.endLive(notify: false) }
+            self.connectionFailed(why)
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
@@ -926,6 +958,7 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        waitingForVoice = false
         if listening { stopListening() }
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
@@ -994,13 +1027,19 @@ final class AppState: ObservableObject {
     private var preRoll=[Data]()
     private var frames=0, silence=0
     func toggleVoice(){
-        if listening {stopListening()} else {startListening()}
+        if waitingForVoice { waitingForVoice = false }
+        else if listening { stopListening() }
+        else { startListening() }
     }
     func startListening() {
         guard !listening,!live else{return}
         showBuddy = true
         guard disclosureAccepted else {needsDisclosure=true;showDisclosure();return}
-        guard status == .connected else {purple.notice="正在连接，请稍后再试";purple.update();connect();return}
+        guard status == .connected else {
+            waitingForVoice = true
+            if status != .connecting { connect() }
+            return
+        }
         if MicStreamer.permission == .notDetermined {
             AVCaptureDevice.requestAccess(for:.audio){[weak self] ok in DispatchQueue.main.async {if ok {self?.startListening()} else {purple.notice="请允许麦克风访问";purple.update()}}}
             return

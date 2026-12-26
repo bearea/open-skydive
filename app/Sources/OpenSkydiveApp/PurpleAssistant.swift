@@ -237,7 +237,9 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     let voice = mic && !editing
     let busy = app.label == .thinking || app.label == .working
     let detail: String
-    if !notice.isEmpty {
+    if app.waitingForVoice {
+      detail = "正在连接，连接后开始聆听"
+    } else if !notice.isEmpty {
       detail = notice
     } else if app.label == .waiting {
       detail = "请查看操作确认"
@@ -293,7 +295,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       panel.setFrame(rect, display: false)
       body.setBoundsSize(CGSize(width: w, height: h))
     }
-    let hasStop = voice || busy
+    let hasStop = voice || busy || app.waitingForVoice
     field.isHidden = voice
     record.isHidden = hasStop
     label.isHidden = !field.isHidden

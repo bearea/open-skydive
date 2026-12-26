@@ -215,8 +215,10 @@ public final class ClientSession {
             self.voice.play(m.payload)
         }
         connection.onClose = { [weak self] why in
-            self?.events.disconnected(why)
-            self?.close()
+            // The disconnect handler can drop the last owner of the session.
+            guard let self else { return }
+            self.events.disconnected(why)
+            self.close()
         }
         // Connect only after the takeover tap is installed in drive mode.
         if config.inputTap || config.mode == .drive {
