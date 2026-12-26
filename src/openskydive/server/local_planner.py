@@ -122,6 +122,7 @@ def planner():
         return Planner()
 
 
+@lru_cache(maxsize=64)
 def expand_site_name(short):
     """Ask the existing offline model for a brand, not a destination."""
     from mlx_lm import generate
@@ -231,7 +232,7 @@ def close_tab(text):
         return None
     title = re.sub(r"^(?:刚刚|刚才)(?:打开)?的?", "", title)
     if re.fullmatch(r"[a-zA-Z]站", title):
-        title = expand_site_name(title)
+        title = expand_site_name(title.upper())
     if not title or len(title) < 2 or "/" in title:
         raise WebsiteNotFound
     progress.get()("Brain · 查找标签页")
@@ -247,10 +248,17 @@ def close_tab(text):
 
 def resolve(text, names, calculator=False, previous=None):
     """Return a complete, ordered list of typed tools or nothing. Runs on the MLX worker."""
-    from .intent_router import browser_request, preview, website
+    from .intent_router import browser_request, preview, repeated_site, website
 
     if not names or len(text) > 160 or len(text.splitlines()) != 1:
         return None
+    # Dictation may put a comma between a site alias and its full name.
+    # Resolve the pair before splitting actual multi-step instructions.
+    if name := repeated_site(text):
+        destination = website("浏览器打开" + name)
+        if not destination:
+            raise WebsiteNotFound
+        return "本地网站", [destination]
     if browser_request(text):
         text = re.sub(r"(?i)(浏览器|chrome)\s*[，,]\s*(?=打开|访问|进入|前往|看|查看)", r"\1", text, count=1)
     parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)

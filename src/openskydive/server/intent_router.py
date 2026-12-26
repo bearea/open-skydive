@@ -120,6 +120,21 @@ WEB_VERB = r"(?:打开|访问|进入|前往|看看|看一看|查看|看下|看)(
 PAGE_SUFFIX = r"的?(?:标签页|网页|页面|网站|官网|首页)$"
 
 
+def repeated_site(text):
+    """Collapse a spoken abbreviation and full name only when they agree."""
+    from .local_planner import expand_site_name
+
+    s = "".join(text.split()).rstrip("。！!.")
+    match = re.fullmatch(
+        rf"(?:请)?(?:帮我)?(?:(?:用|使用|打开)?{BROWSER}[，,]?)?{WEB_VERB}"
+        r"([a-z]站)[，,。.]?([一-鿿]{2,16})", s, re.I)
+    if match:
+        full = re.sub(PAGE_SUFFIX, "", match[2])
+        if full and expand_site_name(match[1].upper()) == full:
+            return full
+    return None
+
+
 def browser_target(text):
     s = re.sub(r"^(?:请)?(?:帮我|给我|我想)?", "", "".join(text.split()).rstrip("。！!"))
     for prefix in (rf"(?:用|使用|打开)?{BROWSER}[，,]?{WEB_VERB}",
@@ -164,7 +179,7 @@ def website(text):
         from .local_planner import expand_site_name
 
         # An expansion can only look up a local title, never supply a URL.
-        name = expand_site_name(name)
+        name = expand_site_name(name.upper())
         if not name:
             return None
         url = title_homepage(name)

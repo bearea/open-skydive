@@ -129,3 +129,15 @@ def test_shared_browser_target(tmp_path, monkeypatch):
         assert resolve(text, names)[1][0].text == entry["url"]
     for text in ["关闭浏览器的alpha管理后台", "浏览器关闭alpha管理后台", "把交付平台的页面关闭"]:
         assert resolve(text, names)[1][0].text == "close_tab 交付平台"
+
+
+def test_short_and_full_name_in_one_spoken_request(monkeypatch):
+    from openskydive.server import local_planner, intent_router
+
+    monkeypatch.setattr(navigation, "sites", lambda _: [
+        ("星空视频 - 首页", "https://www.example.org/", False)])
+    monkeypatch.setattr(local_planner, "expand_site_name", lambda short: "星空视频")
+    for phrase in ["打开X站，星空视频。", "打开X站星空视频", "浏览器打开 x 站。星空视频"]:
+        _, steps = local_planner.resolve(phrase, {"浏览器": "Google Chrome"})
+        assert [(s.kind, s.text) for s in steps] == [("website", "https://www.example.org/")]
+    assert not intent_router.repeated_site("打开X站，打开微信")
