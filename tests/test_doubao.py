@@ -103,6 +103,7 @@ def test_latest_ime_version_refreshes(monkeypatch):
 @pytest.mark.parametrize("rate,width", [(24000, 2), (24000, 4), (48000, 4), (48000, 2)])
 def test_ime_pcm_and_vocabulary(monkeypatch, rate, width):
     frames = []
+    packets = []
 
     class Encoder:
         def opus_encoder_create(self, clock, channels, *_):
@@ -124,7 +125,7 @@ def test_ime_pcm_and_vocabulary(monkeypatch, rate, width):
 
     class Socket:
         async def send(self, packet):
-            pass
+            packets.append(doubao.parse(packet))
 
     g = doubao.Gateway()
     g.device, g.rate, g.token, g.lib = "test", 1, "test", Encoder()
@@ -143,6 +144,8 @@ def test_ime_pcm_and_vocabulary(monkeypatch, rate, width):
         await stream.send(Socket(), "test")
 
     asyncio.run(run())
+    assert json.loads(packets[-2][6])["extra"] == {"finish_audio": True, "force_asr_twopass": True}
+    assert packets[-1][5] == b"FinishSession"
     assert frames == [pcm[:n], pcm[n : 2 * n], pcm[2 * n :].ljust(n, b"\0"), None]
 
 
@@ -231,4 +234,64 @@ def test_window_command_recheck(monkeypatch, first, retry, expected):
             assert await session.check_spoken_app(first, stream, b"audio") == expected
             assert calls == ([(b"audio", 24000)] if retry else [])
 
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_discovery_retry_preserves_audio_and_end(monkeypatch, ended):
+    async def attempt(self):
+        if not self.retries:
+            self._prefix.extend(await self.queue.get())
+            if ended:
+                assert await self.queue.get() is None
+                self._ended = True
+            raise doubao.DiscoveryFailure(50700000)
+        assert await self.queue.get() == b"first"
+        if not ended:
+            assert await self.queue.get() == b"tail"
+        assert await self.queue.get() is None
+        assert self.queue.empty()
+        return "完成"
+
+    async def run():
+        stream = doubao.Stream(None)
+        stream.queue.put_nowait(b"first")
+        if not ended:
+            stream.queue.put_nowait(b"tail")
+        assert await stream.finish() == "完成"
+        assert stream.retries == 1 and stream._prefix is None
+
+    monkeypatch.setattr(doubao.Stream, "attempt", attempt)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("code,detail,started,count", [
+    (50700000, "service discovery failure", False, 2),
+    (50700000, "service discovery failure", True, 1),
+    (50700000, "other error", False, 1),
+    (40200011, "concurrency quota exceeded", False, 1),
+])
+def test_only_retry_early_discovery_once(monkeypatch, code, detail, started, count):
+    from openskydive.audio.doubao_protocol import field
+
+    calls = []
+
+    class Socket:
+        async def recv(self):
+            if started and not calls:
+                calls.append("preview")
+                return field(7, json.dumps({"results": [{"text": "开", "is_interim": True}]}))
+            calls.append("error")
+            return field(4, "TaskFailed") + field(5, code) + field(6, detail)
+
+    async def attempt(self):
+        return await self.results(Socket())
+
+    async def run():
+        stream = doubao.Stream(lambda _: asyncio.sleep(0))
+        with pytest.raises(doubao.RecognitionError) as exc:
+            await stream.finish()
+        assert exc.value.code == code and calls.count("error") == count
+
+    monkeypatch.setattr(doubao.Stream, "attempt", attempt)
     asyncio.run(run())

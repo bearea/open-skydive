@@ -10,6 +10,7 @@ import base64
 import ctypes as ct
 import ctypes.util
 import json
+import logging
 import plistlib
 import re
 import time
@@ -122,6 +123,10 @@ async def receive(ws):
     event = {key: fields[n].decode() for n, key in [(4, "event"), (7, "result")] if n in fields}
     if isinstance(fields.get(5), int):
         event["code"] = fields[5]
+    # Whitelist a single transient condition. Never log backend payloads.
+    detail = fields.get(6)
+    if event.get("code") == 50700000 and isinstance(detail, bytes) and b"service discovery failure" in detail:
+        event["discovery_failed"] = True
     return event
 
 
@@ -131,7 +136,20 @@ class RecognitionError(RuntimeError):
         self.code = code if isinstance(code, int) else None
 
 
+class DiscoveryFailure(RecognitionError):
+    """The service could not locate a recognition backend."""
+
+
+def check_failure(event):
+    if event.get("event") in ("TaskFailed", "SessionFailed"):
+        error = DiscoveryFailure if event.get("discovery_failed") else RecognitionError
+        raise error(event.get("code"))
+
+
 class Stream:
+    # Retain at most one second of consumed audio until the first response.
+    _prefix = None
+    retries = 0
     hotwords = ()
     sent_words = 0
     rate = 24000
@@ -140,6 +158,8 @@ class Stream:
     def __init__(self, preview, rate=24000, width=2):
         self.rate, self.width = rate, width
         self.queue = asyncio.Queue()
+        self._prefix = bytearray()
+        self._ended = False
         self.second_pass = False
         self.final_received = False
         self.preview = preview
@@ -163,7 +183,7 @@ class Stream:
             size = encode(encoder, frame, frame_samples, output, len(output))
             if size <= 0:
                 raise RuntimeError("Opus encoding failed")
-            extra = {"finish_audio": True, "force_twopass": True} if last else {}
+            extra = {"finish_audio": True, "force_asr_twopass": True} if last else {}
             await ws.send(
                 request(
                     "TaskRequest",
@@ -178,7 +198,16 @@ class Stream:
 
         try:
             pending = bytearray()
-            while (chunk := await self.queue.get()) is not None:
+            while True:
+                chunk = await self.queue.get()
+                if chunk is None:
+                    self._ended = True
+                    break
+                if self._prefix is not None:
+                    if len(self._prefix) + len(chunk) <= self.rate * self.width:
+                        self._prefix.extend(chunk)
+                    else:
+                        self._prefix = None
                 pending.extend(chunk)
                 # Carry partial frames across arbitrary microphone buffer boundaries.
                 while len(pending) >= frame_bytes:
@@ -194,9 +223,10 @@ class Stream:
         saw_interim = False
         while True:
             event = await receive(ws)
-            if event.get("event") in ("TaskFailed", "SessionFailed"):
-                raise RecognitionError(event.get("code"))
-            for item in json.loads(event.get("result") or "{}").get("results") or []:
+            check_failure(event)
+            body = json.loads(event.get("result") or "{}")
+            for item in body.get("results") or []:
+                self._prefix = None
                 text = item.get("text", "").strip()
                 if not text:
                     continue
@@ -218,6 +248,31 @@ class Stream:
                 return corrected or final or last
 
     async def run(self):
+        try:
+            try:
+                return await self.attempt()
+            except DiscoveryFailure:
+                if self._prefix is None:
+                    raise
+                # The previous sender has been joined. Preserve the consumed
+                # prefix, queued tail and end marker in their original order.
+                old = self.queue
+                self.queue = asyncio.Queue()
+                if self._prefix:
+                    self.queue.put_nowait(bytes(self._prefix))
+                while not old.empty():
+                    self.queue.put_nowait(old.get_nowait())
+                if self._ended:
+                    self.queue.put_nowait(None)
+                self._prefix = None
+                self.retries = 1
+                logging.getLogger(__name__).warning("Doubao IME: retrying early service discovery failure once")
+                await asyncio.sleep(0.08)
+                return await self.attempt()
+        finally:
+            self._prefix = None
+
+    async def attempt(self):
         gateway.start()
         # Overlap a possible snapshot refresh with the WebSocket handshake.
         pending = asyncio.get_running_loop().run_in_executor(None, phrases.current)
@@ -243,7 +298,9 @@ class Stream:
                 await ws.send(request(method, gateway.token, rid, payload))
                 if method == "StartSession":
                     self.sent_words = len(self.hotwords)
-                if (await asyncio.wait_for(receive(ws), 4)).get("event") != expected:
+                event = await asyncio.wait_for(receive(ws), 4)
+                check_failure(event)
+                if event.get("event") != expected:
                     raise RuntimeError("Doubao initialization failed")
             sender = asyncio.create_task(self.send(ws, rid))
             try:
