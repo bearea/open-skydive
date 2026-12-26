@@ -181,7 +181,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-            .help("点击切换连续监听，或按住 Control 说话")
+            .help(state.usesNativeDoubao ? "按住 Control 说话，或点击开始和结束录音" : "点击切换连续监听，或按住 Control 说话")
             TextField("Ask OpenSkydive to do something", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)

@@ -140,21 +140,24 @@ struct SpeechRecognitionSection: View {
                 }
             }
             Picker("Transcribe voice with", selection: Binding(get: { state.speechModel }, set: state.setSpeechModel)) {
+                Text("原生豆包输入法（默认）").tag(BrainLaunch.Voice.nativeDoubao)
                 Text("豆包输入法（本机逆向）").tag(BrainLaunch.Voice.doubao)
                 Text("Cloud").tag("")
-                ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
+                ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel || $0.isDefault }) {
                     Text("\($0.name) (on this Mac)").tag($0.id)
                 }
             }
             Text(speechNote).font(T.callout).foregroundStyle(P.ink2)
-            Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
-                state.voiceLanguage = code
-                state.brainSettingsChanged()
-            })) {
-                ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
+            if !state.usesNativeDoubao {
+                Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
+                    state.voiceLanguage = code
+                    state.brainSettingsChanged()
+                })) {
+                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                Text("Applies to the brain OpenSkydive starts. Cloud speech sends audio to the speech provider; the transcript goes to your selected model either way.")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
-            Text("Applies to the brain OpenSkydive starts. Cloud speech sends audio to the speech provider; the transcript goes to your selected model either way.")
-                .font(T.callout).foregroundStyle(P.ink2)
         }
         Section(header: FormHeader("On-device speech models")) {
             if !models.available {
@@ -213,6 +216,9 @@ struct SpeechRecognitionSection: View {
     private var speechNote: String {
         if state.voiceLocal {
             return "Uses the local Whisper server. Live mode stays off while speech is processed locally."
+        }
+        if state.usesNativeDoubao {
+            return "请切换到豆包拼音，保留豆包的长按 Option 说话设置。按住 Control 说话，松开后只提交最终文字。麦克风和语言由豆包管理。"
         }
         if state.usesDoubao {
             return "豆包输入法的在线识别服务会收到音频和原生热词（含个人学习词和常用语）。定稿后执行，连接失败时由本机千问转写。"

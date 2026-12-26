@@ -407,17 +407,23 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
-                Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
-                                                        set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
-                    Text("System default").tag("")
-                    ForEach(microphoneList) { Text($0.name).tag($0.uid) }
-                    if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
-                        Text("Not connected (system default)").tag(uid)
+                if state.usesNativeDoubao {
+                    LabeledContent("麦克风") { Text("由豆包输入法管理") }
+                    Text("按住 Control 说话，松开执行。单独按 Option 仍在当前应用输入文字。")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                } else {
+                    Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
+                                                            set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
+                        Text("System default").tag("")
+                        ForEach(microphoneList) { Text($0.name).tag($0.uid) }
+                        if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
+                            Text("Not connected (system default)").tag(uid)
+                        }
                     }
+                    LabeledContent("Format") { Text(state.usesDoubao ? "麦克风原始采样率 · 单声道 · 40 ms" : "24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
+                    Text("The microphone toggles when you press the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                        .font(T.callout).foregroundStyle(P.ink2)
                 }
-                LabeledContent("Format") { Text(state.usesDoubao ? "麦克风原始采样率 · 单声道 · 40 ms" : "24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone toggles when you press the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
-                    .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
             Section(header: FormHeader("Spoken replies")) {

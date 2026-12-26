@@ -77,7 +77,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "OpenSkydive sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Let OpenSkydive see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Back", "Continue"],
-    .voice: ["Talk to it", "to toggle listening", "Speech to text: On this Mac", "Speech to text: Cloud",
+    .voice: ["Talk to it", "按住 Control 说话，松开发送", "Speech to text: On this Mac", "Speech to text: Cloud",
              "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI", "Play a test reply", "Skip", "Continue"],
     .modes: ["How it works with you", "Background", "Guide", "Private mode", "Press Escape twice to stop everything",
              "asks first", "Skip", "Continue"],

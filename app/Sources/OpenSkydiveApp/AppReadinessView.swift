@@ -139,6 +139,12 @@ struct AppReadinessView: View {
     }
 
     private var microphoneCheck: Check {
+        if state.usesNativeDoubao {
+            let selected = NativeDoubao.isSelected
+            return Check(id: "microphone", title: "原生豆包输入法",
+                         detail: selected ? "已选豆包输入法，麦克风权限由豆包管理。" : "按住 Control 之前，先切换到豆包输入法。",
+                         mark: selected ? .ready : .optional, required: false)
+        }
         let granted = mic.status == .authorized
         let detail: String
         switch mic.status {

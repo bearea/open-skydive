@@ -681,7 +681,7 @@ struct OnboardingView: View {
                     OBSegments(label: "Speech to text", options: [(true, "On this Mac"), (false, "Cloud")],
                                selection: Binding(get: { state.voiceLocal || (!state.speechModel.isEmpty && !state.usesDoubao) }, set: { state.setSpeechModel($0 ? LocalSpeechModel.defaultID : "") }))
                 }
-                Text(state.usesDoubao ? "豆包云端语音转写 · 本机执行指令" : state.voiceLocal || !state.speechModel.isEmpty
+                Text(state.usesNativeDoubao ? "原生豆包输入法转写 · 由豆包管理录音和云端识别" : state.usesDoubao ? "豆包云端语音转写 · 本机执行指令" : state.voiceLocal || !state.speechModel.isEmpty
                      ? "Speech is transcribed on this Mac. Live stays off."
                      : "Your voice is sent with your request, to the companies on the previous screen.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
