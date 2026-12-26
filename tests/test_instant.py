@@ -640,6 +640,7 @@ def test_app_management_without_model_and_after_new_install(monkeypatch):
             s.capabilities.update({"commands.only", "app.control"})
             for text, expected in [("关闭计算器", "close Calculator"), ("退出计算器。", "quit Calculator"),
                                    ("请把计算器最小化", "minimize Calculator"), ("隐藏计算器", "hide Calculator"),
+                                   ("收起计算器", "hide Calculator"),
                                    ("恢复计算器", "restore Calculator"), ("切换到计算器", "activate Calculator"),
                                    ("隐藏新应用", "hide New App")]:
                 if "新应用" in text:
@@ -656,6 +657,7 @@ def test_app_management_without_model_and_after_new_install(monkeypatch):
 @pytest.mark.parametrize("text, action", [
     ("切换 QQ 音乐", "activate"), ("切换到qq音乐", "activate"), ("请把QQ音乐切到前台", "activate"),
     ("帮我把QQ音乐关掉", "close"), ("关闭QQ音乐窗口", "close"), ("退出QQ音乐", "quit"),
+    ("收起QQ音乐", "hide"), ("帮我把 QQ 音乐收起来。", "hide"), ("收起一下QQ音乐", "hide"),
     ("把QQ音乐隐藏起来", "hide"), ("将QQ音乐最小化", "minimize"), ("还原QQ音乐", "restore"),
 ])
 def test_exact_app_actions(text, action):

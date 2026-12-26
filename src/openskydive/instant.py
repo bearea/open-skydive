@@ -157,7 +157,7 @@ _ACTIONS = {
     "恢复": "restore", "还原": "restore", "显示": "restore", "取消隐藏": "restore",
     "切换": "activate", "切换到": "activate", "转到": "activate", "调出": "activate", "切到": "activate", "激活": "activate", "置前": "activate",
     "切到前台": "activate", "切换到前台": "activate", "调到前台": "activate", "唤起": "activate",
-    "藏起来": "hide", "隐藏起来": "hide", "收起": "minimize", "最小化到程序坞": "minimize",
+    "藏起来": "hide", "隐藏起来": "hide", "收起": "hide", "收起来": "hide", "最小化到程序坞": "minimize",
 }
 _ACTION = "|".join(sorted(_ACTIONS, key=len, reverse=True))
 
