@@ -151,6 +151,7 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
+        self.last_open = None
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -171,6 +172,11 @@ class WireSink(Executor):
         s.validate_mode(s.mode)
         if stale(cmd, frame, s.ring.newest(), s.clock.now()):
             return ExecResult(cmd, error="stale_target")
+        # Background apps can change pixels without making progress. A successful
+        # launch should not be posted again until a different action intervenes.
+        if cmd.verb == "open" and s.cfg.provider.startswith("rapid-mlx:"):
+            if self.last_open == cmd.args["text"].strip().casefold():
+                return ExecResult(cmd, error="already_open: 应用已打开，已阻止重复启动。请补充页面网址或下一步。")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
         item = dict(
@@ -198,6 +204,10 @@ class WireSink(Executor):
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if not reply or reply.get("ok") is not True:
             return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
+        if cmd.verb == "open":
+            self.last_open = cmd.args["text"].strip().casefold()
+        elif cmd.verb in MUTATING:
+            self.last_open = None
         if cmd.verb in MUTATING:
             s.acted.append((s.clock.now(), cmd.verb, cmd.raw))
         if cmd.verb == "copy" and s.mode != "dry-run" and not self.clipboard_said:

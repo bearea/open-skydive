@@ -754,6 +754,8 @@ final class AppState: ObservableObject {
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
+        // Scale at capture so the native coordinate mapping sees the same image as MLX.
+        if bundledMLX { cfg.capture.maxEdge = 896 }
         cfg.capture.includeOwnWindows = letModelSeeOpenSkydive
         overlay.setVisibleToCapture(letModelSeeOpenSkydive)
         cfg.drawingsVisible = drawingsVisible

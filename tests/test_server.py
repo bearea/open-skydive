@@ -699,4 +699,20 @@ def test_overlapping_audio_and_text_do_not_replace_the_active_task():
     asyncio.run(run())
 
 
+def test_mlx_repeated_launch_is_blocked_after_ack():
+    from unittest.mock import AsyncMock
 
+    from openskydive.server.dispatch import WireSink
+
+    async def run():
+        async with client() as (_, s):
+            s.cfg.provider = "rapid-mlx:local"
+            s.request = AsyncMock(return_value={"ok": True})
+            sink = WireSink(s)
+            cmd = parse_line('open "Safari"')
+            s.cmd_id = "test"
+            assert (await sink.execute(cmd, s.ring.newest())).error is None
+            assert (await sink.execute(cmd, s.ring.newest())).error.startswith("already_open")
+            s.request.assert_awaited_once()
+
+    asyncio.run(run())
