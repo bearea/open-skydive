@@ -20,6 +20,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = AppState.shared
+    let runtime = LocalRuntime()
     var statusItem: NSStatusItem?
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
@@ -85,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController = NSHostingController(rootView: PopoverView(
             state: state, openSettings: { [weak self] in self?.show("settings") }, openHistory: { [weak self] in self?.show("history") }))
 
+        runtime.prepare(state)
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
@@ -219,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        runtime.stop()
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
     }
@@ -424,6 +427,8 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
+    let d=UserDefaults.standard
+    d.register(defaults:["provider":"Local","model":"qwen2.5vl:7b","speechModel":"whisper:small","voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

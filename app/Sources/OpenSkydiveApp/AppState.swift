@@ -475,11 +475,12 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+    var bundledMLX:Bool { provider == "Local" && model == "qwen2.5vl:7b" && brain.baseEnvironment["OPENSKYDIVE_RAPID_MLX_BASE_URL"] != nil }
+    var providerSpec: String { bundledMLX ? "rapid-mlx:"+LocalRuntime.model : BrainLaunch.spec(provider:provider,model:model) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] {
-        BrainLaunch.Voice(local: voiceLocal, localModel: speechModel, language: voiceLanguage).serveArguments
+        BrainLaunch.Voice(local: voiceLocal, localModel: speechModel, language: voiceLanguage).serveArguments + (provider=="Local" ? ["--decider","local"] : [])
     }
 
     /// What the connected brain says about its speech-to-text
@@ -523,7 +524,8 @@ final class AppState: ObservableObject {
     }
 
     var configuredDecider: String {
-        Disclosure.deciderSpec(env: ProcessInfo.processInfo.environment, configText: userConfigText)
+        if provider=="Local" {return "local"}
+        return Disclosure.deciderSpec(env: ProcessInfo.processInfo.environment, configText: userConfigText)
     }
 
     var deciderKeyAvailable: Bool {
@@ -539,6 +541,7 @@ final class AppState: ObservableObject {
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
     var localBaseURL: String? {
+        if bundledMLX {return brain.baseEnvironment["OPENSKYDIVE_RAPID_MLX_BASE_URL"]}
         return Disclosure.ollamaBaseURL(env: ProcessInfo.processInfo.environment,
                                         configText: userConfigText)
     }
@@ -612,7 +615,8 @@ final class AppState: ObservableObject {
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
     var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider), decider: configuredDecider)
+        if provider == "Local" && !speechModel.isEmpty { return [] }
+        return BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider), decider: configuredDecider)
     }
 
     /// What to say when the app uses a brain it did not start.

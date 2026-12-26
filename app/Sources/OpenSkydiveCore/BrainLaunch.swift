@@ -284,6 +284,8 @@ public enum BrainLaunch {
     public static func pythonCommand(_ pythonArguments: [String], install: Install?, bundlePath: String,
                                      uvCandidates: [String], exists: (String) -> Bool) throws -> Command {
         let serve = pythonArguments
+        let runtime = bundlePath+"/Contents/Resources/Runtime/.venv/bin/python"
+        if exists(runtime) {return Command(executable:runtime,arguments:bundledFlags+serve,bundled:true)}
         let bundled = bundledPython(bundlePath: bundlePath)
         if exists(bundled) {
             return Command(executable: bundled, arguments: bundledFlags + serve, bundled: true)
