@@ -2,10 +2,23 @@
 import os
 import re
 import unicodedata
+from contextvars import ContextVar
 from functools import lru_cache
 
 from .. import instant
 from .bge import MODEL as BGE_MODEL
+
+# Scoped to a single worker call, including nested site lookups.
+progress = ContextVar("local_progress", default=lambda stage: None)
+
+
+def with_progress(report, fn, *args):
+    token = progress.set(report)
+    try:
+        return fn(*args)
+    finally:
+        progress.reset(token)
+
 
 MODEL = BGE_MODEL.parent / "Qwen3-0.6B-4bit"
 
@@ -66,6 +79,7 @@ class Planner:
         return "".join(parts)
 
     def generate(self, masked, count):
+        progress.get()("Qwen3-0.6B · 规划操作")
         ids = self.tokens([self.system, {"role": "user", "content": masked}], True)
         n = len(self.prefix)
         if ids[:n] != self.prefix or len(ids) + 2 * count > 2048:
@@ -113,6 +127,7 @@ def expand_site_name(short):
     from mlx_lm import generate
     from mlx_lm.sample_utils import make_sampler
 
+    progress.get()("Qwen3-0.6B · 识别网站简称")
     model = planner()
     prompt = model.tokens([{"role": "system", "content": "你是中文网站助手。回答网站中文全称。"},
                            {"role": "user", "content": short + "的全称是什么？"}], True)
@@ -219,6 +234,7 @@ def close_tab(text):
         title = expand_site_name(title)
     if not title or len(title) < 2 or "/" in title:
         raise WebsiteNotFound
+    progress.get()("Brain · 查找标签页")
     page = page_for(title, index(_PROFILE).read())
     if page and normalize(title) not in normalize(page.title):
         # Chrome exposes titles in its tab strip. Never substitute the browser

@@ -167,7 +167,8 @@ def index(profile):
 
 @lru_cache(maxsize=128)
 def english_label(label):
-    from .local_planner import planner
+    from .local_planner import planner, progress
+    progress.get()("Qwen3-0.6B · 匹配页面路径")
     from mlx_lm import generate
     from mlx_lm.sample_utils import make_sampler
 

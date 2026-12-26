@@ -136,6 +136,9 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     subtitle.lineBreakMode = .byTruncatingTail
     subtitle.maximumNumberOfLines = 1
     body.addSubview(subtitle)
+    for line in [label, subtitle] {
+      line.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(editAfterResult)))
+    }
     for (b, s, tag, tip) in [
       (record, "mic", 1, "开始语音操控"), (halt, "stop.circle.fill", 2, "停止监听或取消当前操作"),
     ] {
@@ -205,6 +208,12 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     return false
   }
+  @objc private func editAfterResult() {
+    guard clearResult != nil, !AppState.shared.listening else { return }
+    resetProgress()
+    notice = ""
+    focus()
+  }
   func focus() {
     hidden = false
     editing = true
@@ -219,8 +228,10 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     editing = false
     panel.makeFirstResponder(nil)
     panel.resignKey()
+    resetProgress()
     notice = ""
-    words = ""
+    words = t
+    stage = AppState.shared.status == .connected ? "Brain · 正在解析指令" : "正在连接 Brain"
     AppState.shared.ask(t)
     update()
   }
@@ -230,6 +241,48 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     if b.tag == 2 && !app.listening { app.stop() } else { app.toggleVoice() }
   }
   var notice = ""
+  var stage = ""
+  private var models: [String] = []
+  private var progressID: String?
+  private var clearResult: DispatchWorkItem?
+
+  func resetProgress() {
+    clearResult?.cancel()
+    clearResult = nil
+    progressID = nil
+    models = []
+    stage = ""
+    words = ""
+  }
+
+  func observe(_ task: TaskUpdated) {
+    guard task.startedByUser else { return }
+    if let progress = task.progress {
+      if progressID != task.task_id {
+        resetProgress()
+        progressID = task.task_id
+        notice = ""
+      }
+      words = task.title
+      for model in ["BGE", "Qwen3-0.6B"] where progress.hasPrefix(model) && !models.contains(model) {
+        models.append(model)
+      }
+      stage = progress
+    } else if task.task_id == progressID && ["done", "stopped"].contains(task.state) {
+      stage = task.state == "done" ? (["已完成", "Brain"] + models).joined(separator: " · ") : "已停止"
+      let item = DispatchWorkItem { [weak self] in
+        guard let self, self.progressID == task.task_id else { return }
+        self.resetProgress()
+        self.notice = ""
+        self.update()
+      }
+      clearResult = item
+      DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
+    } else {
+      return
+    }
+    update()
+  }
   func update() {
     guard dragOffset == nil else { return }
     let app = AppState.shared
@@ -244,6 +297,8 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       detail = notice
     } else if app.label == .waiting {
       detail = "请查看操作确认"
+    } else if !stage.isEmpty {
+      detail = stage
     } else if busy {
       detail = app.label == .thinking ? "正在思考" : "正在执行"
     } else if app.transcribing {
@@ -255,11 +310,12 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     } else {
       detail = words.isEmpty ? "按住 Control 说话" : words
     }
-    let spoken = voice && !words.isEmpty
+    let spoken = !editing && !words.isEmpty && (voice || !stage.isEmpty || busy || !notice.isEmpty)
     label.stringValue = spoken ? words : detail
     label.lineBreakMode = spoken ? .byTruncatingHead : .byTruncatingTail
     label.font = .systemFont(ofSize: 14.5, weight: .medium)
     subtitle.stringValue = detail
+    subtitle.toolTip = detail
     label.toolTip = spoken ? words + " · " + detail : detail
     let light = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
     let ink =
@@ -300,8 +356,8 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       panel.setFrame(rect, display: false)
       body.setBoundsSize(CGSize(width: w, height: h))
     }
-    let hasStop = voice || busy || app.waitingForVoice
-    field.isHidden = voice
+    let hasStop = voice || busy || app.waitingForVoice || (progressID != nil && clearResult == nil)
+    field.isHidden = voice || spoken
     record.isHidden = hasStop
     label.isHidden = !field.isHidden
     subtitle.isHidden = !spoken

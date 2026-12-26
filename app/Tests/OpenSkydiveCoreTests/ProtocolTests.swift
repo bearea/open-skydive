@@ -37,6 +37,9 @@ import Testing
         let t = try env.payload(TaskUpdated.self)
         #expect(t.task_id == "3")
         #expect(t.notes == ["one"])
+        #expect(t.progress == nil)
+        let progress = try Envelope.decode(#"{"type":"task.updated","id":"p","ts":1,"data":{"task_id":3,"state":"active","title":"打开网页","progress":"Brain · 查询浏览器索引"}}"#)
+        #expect(try progress.payload(TaskUpdated.self).progress == "Brain · 查询浏览器索引")
     }
 
     @Test func nackAndResultsEncode() throws {

@@ -54,10 +54,13 @@ def test_spoken_homepage_never_falls_back_to_app_only(monkeypatch, mode):
             for text in ("浏览器打开星空视频。", "浏览器打开X站。", "打开浏览器，打开星空视频", "浏览器打开未知站点"):
                 await send(ws, "input.text.append", text=text)
                 lines = []
+                stages = []
                 async with asyncio.timeout(5):
                     while True:
                         event = json.loads(await ws.recv())
                         data = event["data"]
+                        if data.get("progress"):
+                            stages.append(data["progress"])
                         if event["type"] == "computer.commands":
                             for cmd in data["cmds"]:
                                 assert cmd.get("navigate") and cmd["mode"] == mode
@@ -65,9 +68,11 @@ def test_spoken_homepage_never_falls_back_to_app_only(monkeypatch, mode):
                                 await ack(ws, cmd)
                         if event["type"] == "task.updated" and data["title"] == text and data["state"] in ("done", "stopped"):
                             break
+                assert stages[:2] == ["Brain · 正在解析指令", "Brain · 查询浏览器索引"]
                 if "未知" in text:
                     assert not lines and data["state"] == "stopped"
                 else:
+                    assert stages[-1].endswith("1/1 · 打开网页")
                     assert lines == ['open "https://www.example.org/"']
 
     asyncio.run(run())

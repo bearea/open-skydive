@@ -1022,10 +1022,34 @@ class Session:
         await self.publish_tasks()
         await self.label("Listening")
 
+    async def report_stage(self, t, stage):
+        if self.current == t.id and t.id not in self.stopped and t.id in self.user_tasks:
+            await self.emit("task.updated", **self.describe(t), progress=stage)
+
+    async def resolve_with_progress(self, t, worker, resolve, previous):
+        from .local_planner import with_progress
+
+        loop = asyncio.get_running_loop()
+        stages = asyncio.Queue()
+
+        def report(stage):
+            loop.call_soon_threadsafe(stages.put_nowait, stage)
+
+        result = loop.run_in_executor(worker, with_progress, report, resolve, t.title, self.app_names,
+                                      "calculator.ax" in self.capabilities, previous)
+        result.add_done_callback(lambda _: stages.put_nowait(None))
+        try:
+            while (stage := await stages.get()) is not None:
+                await self.report_stage(t, stage)
+            return await result
+        finally:
+            result.cancel()
+
     async def run_instant(self, t, intent, decider=None):
         """All routes, including optional BGE previews, go through the same
         safety gate, mode checks and client acknowledgements. No VL call."""
         try:
+            await self.report_stage(t, "Brain · 正在解析指令")
             if intent.kind == "notice":
                 raise UnclearCommand(intent.text)
             async with asyncio.timeout(self.cfg.max_seconds):
@@ -1047,13 +1071,12 @@ class Session:
                             previous = target
                     self.last_local_app = None
                     try:
-                        plan = await asyncio.get_running_loop().run_in_executor(
-                            worker, resolve, t.title, self.app_names, "calculator.ax" in self.capabilities, previous)
+                        plan = await self.resolve_with_progress(t, worker, resolve, previous)
                     except WebsiteNotFound as exc:
                         raise UnclearCommand("没找到对应网页，请说网站全名或网址") from exc
                     except (ImportError, OSError, RuntimeError, ValueError) as exc:
                         log(f"local intent unavailable: {type(exc).__name__}")
-                        raise UnclearCommand(RETRY_COMMAND) from exc
+                        raise UnclearCommand("本地意图模型不可用，请检查模型配置") from exc
                     if not plan:
                         if self.cfg.provider.startswith("local-commands:"):
                             raise UnclearCommand("已收到指令，但没能确定具体操作")
@@ -1071,6 +1094,11 @@ class Session:
                     if self.mode != requested or t.id in self.stopped or self.current != t.id:
                         raise instant.InstantError("操作模式已更改或任务已停止")
                     b = self.brain(decider=decider, model=NoModel())
+                    action = {"open": "打开应用", "website": "打开网页", "calculate": "计算",
+                              "app": "关闭标签页" if step.text.startswith("close_tab ") else "操作应用"
+                              }.get(step.kind, "执行指令")
+                    prefix = "模拟" if requested == "dry-run" else "执行"
+                    await self.report_stage(t, f"{prefix} {index}/{len(steps)} · {action}")
                     b.executor.calculator = step.kind == "calculate"
                     if step.kind == "website":
                         b.executor.navigation = step.text
@@ -1086,7 +1114,7 @@ class Session:
                         why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
                         prefix = f"第 {index}/{len(steps)} 步失败，已停止。" if len(steps) > 1 else ""
                         self.tasks.note(prefix + why, t.id)
-                        await self.emit("error", code="instant", message=f"{prefix}“{t.title[:80]}” did not run: {why}"[:300])
+                        await self.emit("error", code="instant", message=(prefix + why if "commands.only" in self.capabilities else f"{prefix}“{t.title[:80]}” did not run: {why}")[:300])
                         break
                     if step.kind == "calculate":
                         answer = instant.calculation_answer(step.text)

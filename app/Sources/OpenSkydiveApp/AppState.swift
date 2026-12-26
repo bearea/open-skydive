@@ -648,6 +648,9 @@ final class AppState: ObservableObject {
         label = .idle
         if listening { stopListening() }
         if live { endLive(notify: false) }
+        purple.resetProgress()
+        purple.notice = "Brain 连接失败"
+        purple.update()
         failPending(why)
         guard shouldRetryBrain, retryCount < 5, why != "Drive requires Input Monitoring" else { return }
         let attempt = connectionAttempt
@@ -813,6 +816,7 @@ final class AppState: ObservableObject {
         lastReadinessFrameRecord = nil
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
+            purple.resetProgress()
             purple.notice=""
             self.retryCount = 0
             self.status = .connected
@@ -874,6 +878,7 @@ final class AppState: ObservableObject {
                     self.voiceReady = true
                 }
                 purple.words = t.text
+                purple.stage = t.final == true && !t.text.isEmpty ? "Brain · 正在解析指令" : ""
                 purple.notice = t.final == true && t.text.isEmpty ? "没听清，请再说一次" : ""
                 purple.update()
             }
@@ -884,7 +889,11 @@ final class AppState: ObservableObject {
             self?.showAnswer(text)
         }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
+        s.events.task = { [weak self, weak s] t in
+            guard let self, let s, self.session === s else { return }
+            purple.observe(t)
+            if t.progress == nil { self.taskUpdated(t) }
+        }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
@@ -983,6 +992,9 @@ final class AppState: ObservableObject {
         controlHeld = false
         waitingForVoice = false
         if listening { stopListening() }
+        purple.resetProgress()
+        purple.notice = "已停止"
+        purple.update()
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
     }
@@ -1090,6 +1102,7 @@ final class AppState: ObservableObject {
                 self.session?.endAudio()
             } else if self.heldBytes > 0 {
                 self.session?.cancelAudio()
+                purple.notice = "录音太短，请再说一次"
             }
             purple.update()
         }
@@ -1125,6 +1138,7 @@ final class AppState: ObservableObject {
         }
         session?.stopSpeaking()
         session?.resumeInput()
+        purple.resetProgress()
         purple.words="";purple.notice=""
         mic.onLevel = { level in DispatchQueue.main.async { purple.meter = CGFloat(level) } }
         let ticket = voiceGeneration
@@ -1161,6 +1175,7 @@ final class AppState: ObservableObject {
             quietChunks = 0
             voiceReady = false
             purple.notice = ""
+            purple.resetProgress()
             purple.words = ""
             purple.update()
             preRoll.forEach(sendVoice)

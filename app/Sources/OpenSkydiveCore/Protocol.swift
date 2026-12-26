@@ -496,6 +496,8 @@ public struct InkDraw: Codable, Equatable, Sendable {
 public struct SayEvent: Codable, Equatable, Sendable { public var text: String }
 
 public struct TaskUpdated: Codable, Equatable, Sendable {
+    /// Ephemeral status only. Do not persist intermediate inference events.
+    public var progress: String?
     public var task_id: String
     public var state: String
     public var title: String
@@ -530,6 +532,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
         } else {
             notes = nil
         }
+        progress = try? c.decode(String.self, forKey: .progress)
         origin = try? c.decode(String.self, forKey: .origin)
     }
 }

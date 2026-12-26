@@ -97,6 +97,8 @@ class Router:
         self.encoder.mx.eval(self.bank)
 
     def rank(self, masked, target):
+        from .local_planner import progress
+        progress.get()("BGE · 识别操作意图")
         scores = (self.bank @ self.encoder.encode(masked)).tolist()
         top = {}
         for label, score in zip(self.labels, scores):
@@ -141,6 +143,8 @@ def website(text):
     """Ground navigation in local, filtered destinations; never emit generated URLs."""
     from .navigation import candidates, safe, title_homepage
 
+    from .local_planner import progress
+    progress.get()("Brain · 查询浏览器索引")
     query = browser_target(text)
     if query is None:
         match = re.fullmatch(r"(?:请|帮我)?" + WEB_VERB + r"(.{2,60})", text.strip().rstrip("。！!"))
@@ -182,6 +186,7 @@ def website(text):
         return Intent("website", text=options[0][1])
     if len(options) < 2:
         return None
+    progress.get()("BGE · 匹配网页")
     encode = router().encoder.encode
     vector = encode(query)
     scores = sorted(((vector @ encode(name + " " + url.split("/")[2])).item(), url)
