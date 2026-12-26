@@ -49,3 +49,23 @@ func verifyInstalledAppCatalog() throws {
     #expect(catalog.names["苹果音乐"] == "Music.app")
     #expect(catalog.names["applemusic"] == "Music.app")
 }
+
+@Test func wrappedApplicationUsesLocalizedNameWithoutShadowingDesktopApp() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let outer = root.appendingPathComponent("Work.app")
+    let inner = outer.appendingPathComponent("Wrapper/Chat.app")
+    let locale = inner.appendingPathComponent("zh-Hans.lproj")
+    try FileManager.default.createDirectory(at: locale, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: outer.appendingPathComponent("WrappedBundle").path,
+                                              withDestinationPath: "Wrapper/Chat.app")
+    try #""CFBundleDisplayName" = "工作通";"#.write(to: locale.appendingPathComponent("InfoPlist.strings"),
+                                                    atomically: true, encoding: .utf8)
+    let wrapped = try #require(MacAppCatalog.wrappedBundle(outer))
+    let desktop = root.appendingPathComponent("Chat.app")
+    let catalog = MacAppCatalog([.init(url: outer, names: MacAppCatalog.localizedNames(in: wrapped)),
+                                 .init(url: desktop, names: ["聊天"])])
+    #expect(catalog.names["工作通"] == "Work")
+    #expect(catalog.names["chat"] == "Chat")
+    #expect(MacAppCatalog.wrappedBundle(desktop) == nil)
+}

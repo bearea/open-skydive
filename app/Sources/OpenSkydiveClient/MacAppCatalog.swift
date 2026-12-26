@@ -59,6 +59,24 @@ struct MacAppCatalog {
         return fallback(name)
     }
 
+    // iOS apps on Apple silicon have a stable outer bundle and a relocated
+    // executable. Never register the inner filename as a spoken alias.
+    static func wrappedBundle(_ url: URL) -> URL? {
+        let link = url.appendingPathComponent("WrappedBundle")
+        guard let relative = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path),
+              relative.hasPrefix("Wrapper/"), relative.hasSuffix(".app"),
+              relative.split(separator: "/").count == 2 else { return nil }
+        return url.appendingPathComponent(relative)
+    }
+
+    static func localizedNames(in inner: URL) -> [String] {
+        let strings = inner.appendingPathComponent("zh-Hans.lproj/InfoPlist.strings")
+        guard let data = try? Data(contentsOf: strings),
+              let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return [] }
+        return ["CFBundleDisplayName", "CFBundleName"].compactMap { values[$0] as? String }
+    }
+
     static func installed() -> MacAppCatalog {
         let fm = FileManager.default
         let roots = ["/Applications", "/System/Applications", fm.homeDirectoryForCurrentUser.path + "/Applications",
@@ -80,6 +98,9 @@ struct MacAppCatalog {
             var names = [fm.displayName(atPath: url.path)]
             if let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
                 names.append(display)
+            }
+            if let inner = wrappedBundle(url) {
+                names += localizedNames(in: inner)
             }
             // The embedded command-line helper has no window of its own.
             if url.lastPathComponent == "ChatGPT.app",

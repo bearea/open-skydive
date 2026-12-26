@@ -51,9 +51,15 @@ extension Executor {
         guard isTargetApp(path) else { return failure("off_target_app") }
         if mode == .dryRun { return ExecOutcome(ok: true, via: "dry-run") }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        let wrapped = MacAppCatalog.wrappedBundle(url)
+        let identifier = wrapped == nil ? nil : Bundle(url: url)?.bundleIdentifier
         func runningInstances() -> [NSRunningApplication] {
             NSWorkspace.shared.runningApplications.filter {
-                $0.bundleURL?.resolvingSymlinksInPath() == url && !$0.isTerminated
+                guard !$0.isTerminated, let running = $0.bundleURL else { return false }
+                if running.resolvingSymlinksInPath() == url { return true }
+                guard let wrapped, let identifier, $0.bundleIdentifier == identifier else { return false }
+                return running.lastPathComponent == wrapped.lastPathComponent &&
+                    running.deletingLastPathComponent().lastPathComponent == "Wrapper"
             }
         }
         var matches = runningInstances()
@@ -82,6 +88,15 @@ extension Executor {
         case "quit", "close", "minimize", "hide":
             guard held.isEmpty, let key = Self.appShortcut[action] else { return failure("held_input") }
             if action == "hide", app.isHidden { return ExecOutcome(ok: true, via: "noop") }
+            if action == "hide", wrapped != nil {
+                // A relocated iOS app may ignore process-directed Command-H.
+                _ = app.hide()
+                for _ in 0..<20 {
+                    if app.isHidden { return ExecOutcome(ok: true, via: "workspace") }
+                    Thread.sleep(forTimeInterval: 0.04)
+                }
+                return failure("hide_unconfirmed")
+            }
             let checkClose = action == "close" && name == "360Teams"
             let checkWindow = action == "minimize" || checkClose
             let window = checkWindow ? (root.node(kAXMainWindowAttribute)
