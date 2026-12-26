@@ -208,8 +208,12 @@ struct SettingsView: View {
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
                     }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
+                    if state.bundledCommands {
+                        Text(LocalRuntime.model).font(T.mono)
+                    } else {
+                        TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
+                            .onSubmit { state.brainSettingsChanged() }
+                    }
                 }
             }
             ChatGPTPlanRow(state: state)

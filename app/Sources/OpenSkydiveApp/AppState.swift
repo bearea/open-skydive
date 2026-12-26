@@ -461,24 +461,13 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    let runtime = LocalRuntime()
-    @Published private(set) var vlEnabled = !UserDefaults.standard.bool(forKey: "disableLocalVL")
-
-    func setVL(_ enabled: Bool) {
-        guard bundledMLX, enabled != vlEnabled else { return }
-        let resumeVoice = listening || waitingForVoice
-        if current != nil { session?.userStop() }
-        vlEnabled = enabled
-        UserDefaults.standard.set(!enabled, forKey: "disableLocalVL")
-        if enabled { runtime.prepare(self) } else { runtime.stop() }
-        // Recreate just the client session so capture, capabilities and pending
-        // plans cannot leak across modes. Keep the local Brain and ASR alive.
-        connect()
-        waitingForVoice = resumeVoice
+    var bundledCommands: Bool {
+        provider == "Local" && brain.baseEnvironment["OPENSKYDIVE_LOCAL_COMMANDS"] == "1"
     }
 
-    var bundledMLX:Bool { provider == "Local" && model == "qwen2.5vl:7b" && brain.baseEnvironment["OPENSKYDIVE_RAPID_MLX_BASE_URL"] != nil }
-    var providerSpec: String { bundledMLX ? "rapid-mlx:"+LocalRuntime.model : BrainLaunch.spec(provider:provider,model:model) }
+    var providerSpec: String {
+        bundledCommands ? LocalRuntime.provider : BrainLaunch.spec(provider: provider, model: model)
+    }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] {
@@ -543,7 +532,7 @@ final class AppState: ObservableObject {
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
     var localBaseURL: String? {
-        if bundledMLX {return brain.baseEnvironment["OPENSKYDIVE_RAPID_MLX_BASE_URL"]}
+        if bundledCommands { return "http://127.0.0.1" }
         return Disclosure.ollamaBaseURL(env: ProcessInfo.processInfo.environment,
                                         configText: userConfigText)
     }
@@ -788,15 +777,11 @@ final class AppState: ObservableObject {
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
-        // Scale at capture so the native coordinate mapping sees the same image as MLX.
-        if bundledMLX {
-            cfg.capture.maxEdge = 896
-            if !vlEnabled {
-                cfg.commandsOnly = true
-                cfg.captureEnabled = false
-                cfg.blankFrames = true
-                cfg.checkSteps = false
-            }
+        if bundledCommands {
+            cfg.commandsOnly = true
+            cfg.captureEnabled = false
+            cfg.blankFrames = true
+            cfg.checkSteps = false
         }
         cfg.capture.includeOwnWindows = letModelSeeOpenSkydive
         overlay.setVisibleToCapture(letModelSeeOpenSkydive)

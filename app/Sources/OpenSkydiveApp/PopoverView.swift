@@ -252,15 +252,9 @@ struct PopoverView: View {
 
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
-            if state.bundledMLX {
-                Toggle(isOn: Binding(get: { state.vlEnabled }, set: { state.setVL($0) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("本地 VL 模型").font(T.label).foregroundStyle(P.ink)
-                        Text(state.vlEnabled ? "看屏、理解网站名称和规划操作" : "仅语音 + Brain · 已停止看屏")
-                            .font(T.caption).foregroundStyle(P.ink2)
-                    }
-                }
-                .toggleStyle(.switch).controlSize(.small).padding(.bottom, 3)
+            if state.bundledCommands {
+                Text("本地指令 · BGE + Qwen3-0.6B · 不读取屏幕")
+                    .font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 3)
             } else {
                 liveToggle.padding(.bottom, 3)
             }

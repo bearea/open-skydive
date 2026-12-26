@@ -28,7 +28,6 @@ private final class MenuPanel: NSPanel {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.shared
-    var runtime: LocalRuntime { state.runtime }
     var purpleObserver:AnyCancellable?
     var statusItem: NSStatusItem?
     var windows: [String: NSWindow] = [:]
@@ -46,7 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
     /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
     /// nothing sends them to the focused field, so a key could not be pasted.
-    @objc func toggleVL() { state.setVL(!state.vlEnabled) }
 
     func installMenu() {
         let main = NSMenu()
@@ -55,8 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
-        let vl = appMenu.addItem(withTitle: "切换本地 VL 模型", action: #selector(toggleVL), keyEquivalent: "")
-        vl.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit OpenSkydive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -93,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.setAccessibilityLabel("OpenSkydive")
         statusItem = item
 
-        runtime.prepare(state)
+        LocalRuntime.prepare(state)
         state.overlay.model.visible = false
         purpleObserver = state.objectWillChange.sink { _ in DispatchQueue.main.async { purple.update() } }
         purple.update()
@@ -229,7 +225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ n: Notification) {
         hotkey?.reset()
         state.mic.stop()
-        runtime.stop()
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
     }
@@ -449,7 +444,11 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
     let d=UserDefaults.standard
-    d.register(defaults:["provider":"Local","model":"qwen2.5vl:7b","speechModel":LocalSpeechModel.defaultID,"voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
+    d.register(defaults:["provider":"Local","model":LocalRuntime.model,"speechModel":LocalSpeechModel.defaultID,"voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
+    if d.string(forKey: "provider") == "Local" {
+        d.set(LocalRuntime.model, forKey: "model")
+        d.removeObject(forKey: "disableLocalVL")
+    }
     if !d.bool(forKey: "qwenASRMigrated") {
         if d.string(forKey: "speechModel") == "whisper:small" {
             d.set(LocalSpeechModel.defaultID, forKey: "speechModel")

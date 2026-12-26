@@ -74,6 +74,8 @@ private func localState() -> AppState {
     state.brainURL = "ws://127.0.0.1:\(Int.random(in: 49152...65000))/v1/session"
     state.brainKeys = { _ in [:] }
     state.model = "qwen2.5vl:7b"
+    state.autoStartBrain = false
+    state.consent = Disclosure.Consent(accepted: Set(state.shownRecipients))
     state.voiceLocal = true
     state.consent = Disclosure.Consent(accepted: Set(state.shownRecipients))
     state.mode = .dryRun
@@ -107,16 +109,16 @@ private func localState() -> AppState {
     #expect(state.brain.process !== process)
 }
 
-@Test func vlShutdownReapsOnlyItsOwnChildEvenWhenTermIsIgnored() throws {
-    let child = Process()
-    child.executableURL = URL(fileURLWithPath: "/bin/sh")
-    child.arguments = ["-c", "trap '' TERM; echo ready; exec /bin/sleep 5"]
-    let ready = Pipe()
-    child.standardOutput = ready
-    try child.run()
-    _ = ready.fileHandleForReading.readData(ofLength: 6)
-    LocalRuntime.stopChild(child)
-    #expect(!child.isRunning)
-    #expect(child.terminationReason == .uncaughtSignal)
-    LocalRuntime.stopChild(child)
+@MainActor @Test func bundledLocalBrainAlwaysUsesTextCommands() {
+    let state = localState()
+    state.brain.baseEnvironment = ["OPENSKYDIVE_LOCAL_COMMANDS": "1"]
+    state.model = "qwen2.5vl:7b"
+    state.autoStartBrain = false
+    state.consent = Disclosure.Consent(accepted: Set(state.shownRecipients))
+    #expect(state.providerSpec == "local-commands:qwen3-0.6b")
+    state.connect()
+    defer { state.session?.close() }
+    #expect(state.session?.config.commandsOnly == true)
+    #expect(state.session?.config.captureEnabled == false)
+    #expect(state.session?.config.blankFrames == true)
 }

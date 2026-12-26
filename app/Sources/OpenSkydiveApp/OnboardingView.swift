@@ -404,7 +404,7 @@ struct OnboardingView: View {
                          footnote: dataLine("OpenAI"), selected: kind == .openai) { pick("OpenAI") }
             OBChoiceCard(icon: "square.grid.2x2.fill", title: "Other providers", line: "OpenRouter, Anthropic or Gemini, with your key.",
                          footnote: dataLine(otherName), selected: kind == .other) { pick(otherName) }
-            OBChoiceCard(icon: "desktopcomputer", title: "Fully local", line: "MLX / Ollama on this Mac. No cloud.",
+            OBChoiceCard(icon: "desktopcomputer", title: "Fully local", line: "BGE + Qwen3-0.6B on this Mac. No cloud.",
                          footnote: dataLine("Local"), selected: kind == .local) { pick("Local") }
         }
         modelDetail.padding(.top, 14)
@@ -445,7 +445,7 @@ struct OnboardingView: View {
                 }
                 keyRow
             case .local:
-                Text("qwen2.5vl:7b uses the installed MLX model. Other model names use Ollama.")
+                Text("Local Skydive 使用本机 BGE 和 Qwen3-0.6B，不读取屏幕。")
                     .font(.callout).foregroundStyle(OB.ink2)
             case .demo:
                 HStack(spacing: 10) {
@@ -455,7 +455,7 @@ struct OnboardingView: View {
                 }
             }
             HStack(spacing: 10) {
-                if kind == .openai || kind == .other || kind == .local { modelRow }
+                if kind == .openai || kind == .other || (kind == .local && !state.bundledCommands) { modelRow }
                 Spacer(minLength: 0)
                 if kind != .demo {
                     Button("Just looking? Use the Demo model") { pick("Demo") }

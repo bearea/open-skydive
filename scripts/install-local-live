@@ -25,16 +25,14 @@ PLIST
 swift build --package-path app -c release --product OpenSkydiveApp
 cp app/.build/release/OpenSkydiveApp "$app/MacOS/LocalSkydive"
 runtime="$app/Resources/Runtime"
-mkdir -p "$runtime/local_live"
-cp local_live/native_mlx.py "$runtime/local_live/"
+mkdir -p "$runtime"
 base=$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')
 cp -cR "$base" "$runtime/python"
-for env in .venv .vision; do
-  mkdir -p "$runtime/$env/bin"
-  cp -cR "$env/lib" "$runtime/$env/"
-  ln -s ../../python/bin/python3.12 "$runtime/$env/bin/python"
-  printf 'include-system-site-packages = false\nversion = 3.12.13\n' > "$runtime/$env/pyvenv.cfg"
-done
+env=.venv
+mkdir -p "$runtime/$env/bin"
+cp -cR "$env/lib" "$runtime/$env/"
+ln -s ../../python/bin/python3.12 "$runtime/$env/bin/python"
+printf 'include-system-site-packages = false\nversion = 3.12.13\n' > "$runtime/$env/pyvenv.cfg"
 site="$runtime/.venv/lib/python3.12/site-packages"
 rm -f "$site"/__editable__.openskydive-*.pth
 cp -cR src/openskydive "$site/"
@@ -42,7 +40,7 @@ find "$runtime" -name __pycache__ -type d -prune -exec rm -rf {} +
 export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1
 "$runtime/.venv/bin/python" -IB -m openskydive.cli serve --help >/dev/null
 "$runtime/.venv/bin/python" -IB -c 'from mlx_audio.stt import load'
-"$runtime/.vision/bin/python" -c 'import mlx_vlm'
+"$runtime/.venv/bin/python" -IB -c 'import mlx_lm, openskydive.server.local_planner'
 keychains() { security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//'; }
 # Set the search list to the paths on stdin, each one argument (never eval).
 set_keychains() {
