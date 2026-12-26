@@ -65,10 +65,45 @@ extension Executor {
         case "quit", "close", "minimize", "hide":
             guard held.isEmpty, let key = Self.appShortcut[action] else { return failure("held_input") }
             if action == "hide", app.isHidden { return ExecOutcome(ok: true, via: "noop") }
+            let checkClose = action == "close" && name == "360Teams"
+            let checkWindow = action == "minimize" || checkClose
+            let window = checkWindow ? (root.node(kAXMainWindowAttribute)
+                ?? root.node(kAXFocusedWindowAttribute)
+                ?? root.allWindows.first(where: { $0.subrole == kAXStandardWindowSubrole })) : nil
+            if checkWindow && window == nil { return failure("no_app_window") }
+            if let window, action == "minimize" {
+                if window.attr(kAXMinimizedAttribute) as? Bool == true {
+                    return ExecOutcome(ok: true, via: "noop")
+                }
+                // Background processes can ignore Cmd-M. Address the window itself.
+                if window.set(kAXMinimizedAttribute, kCFBooleanTrue) {
+                    for _ in 0..<16 {
+                        if window.attr(kAXMinimizedAttribute) as? Bool == true {
+                            return ExecOutcome(ok: true, via: "window-ax")
+                        }
+                        Thread.sleep(forTimeInterval: 0.04)
+                    }
+                    return failure("minimize_unconfirmed")
+                }
+            }
             var keys = HeldState()
             do {
                 let events = try EventPlanner.plan(.press(keys: ["cmd", key]), mapping: nil, held: &keys)
                 try postAll(events, to: .process(app.processIdentifier))
+                if let window {
+                    for _ in 0..<20 {
+                        Thread.sleep(forTimeInterval: 0.04)
+                        if checkClose {
+                            if app.isHidden || app.isTerminated || window.role.isEmpty ||
+                                !root.allWindows.contains(where: { CFEqual($0.element, window.element) }) {
+                                return ExecOutcome(ok: true, via: "pid-events", planned: events)
+                            }
+                        } else if window.attr(kAXMinimizedAttribute) as? Bool == true {
+                            return ExecOutcome(ok: true, via: "pid-events", planned: events)
+                        }
+                    }
+                    return failure(checkClose ? "close_unconfirmed" : "minimize_unconfirmed")
+                }
                 return ExecOutcome(ok: true, via: "pid-events", planned: events)
             } catch { return failure("app_action_refused") }
         case "pause", "play", "next_track", "previous_track":
