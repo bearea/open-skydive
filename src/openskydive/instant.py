@@ -175,6 +175,12 @@ def _media_action(text, names):
     """Only accept complete transport requests. Never interpret a song title as a command."""
     text = text.removesuffix("吧")
     default = names.get("qq音乐") or names.get("qqmusic")
+    # Bare music is playback. A named app or a window retains Cmd-W.
+    stop = r"(?:关掉|关闭|关上|关了|关)(?:一下)?"
+    audio = r"(?:正在播放的|当前的)?(?:音乐|歌|歌曲|音乐播放)"
+    if re.fullmatch(rf"(?:{stop}{audio}|(?:把|将)?{audio}{stop})", text):
+        player = names.get("音乐") or default
+        return Intent("app", text=f"pause {player}") if player else None
     for action, pattern in _MEDIA.items():
         verb = rf"(?:{pattern})(?:一下)?"
         if re.fullmatch(verb, text) and text not in {"放", "听", "停止", "停了", "停一下", "暂停"}:

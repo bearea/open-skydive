@@ -641,7 +641,10 @@ def test_app_management_without_model_and_after_new_install(monkeypatch):
             for text, expected in [("关闭计算器", "close Calculator"), ("退出计算器。", "quit Calculator"),
                                    ("请把计算器最小化", "minimize Calculator"), ("隐藏计算器", "hide Calculator"),
                                    ("收起计算器", "hide Calculator"), ("QQ音乐停止播放", "pause QQMusic"),
-                                   ("暂停音乐", "pause QQMusic"),
+                                   ("暂停音乐", "pause QQMusic"), ("关掉音乐。", "pause QQMusic"),
+                                   ("关闭音乐", "pause QQMusic"), ("帮我把音乐关了", "pause QQMusic"),
+                                   ("关掉正在播放的歌", "pause QQMusic"), ("关闭音乐窗口", "close QQMusic"),
+                                   ("关闭 QQ 音乐", "close QQMusic"), ("退出音乐", "quit QQMusic"),
                                    ("恢复计算器", "restore Calculator"), ("切换到计算器", "activate Calculator"),
                                    ("隐藏新应用", "hide New App")]:
                 if "新应用" in text:
