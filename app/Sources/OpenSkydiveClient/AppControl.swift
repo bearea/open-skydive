@@ -154,10 +154,15 @@ extension Executor {
                         // A closed player window can still be playing. Confirm the
                         // menu switched to Play; never toggle again on timeout.
                         if action == "pause" {
-                            for _ in 0..<16 {
-                                let states = menu.children.compactMap { Self.playingState($0.title) }
+                            for _ in 0..<24 {
+                                Thread.sleep(forTimeInterval: 0.05)
+                                // QQMusic may rebuild the entire menu on a state change.
+                                let current = root.node(kAXMenuBarAttribute)?.children
+                                    .first(where: { Self.isPlaybackBar($0.title) })?.children
+                                    .first(where: { $0.role == kAXMenuRole })
+                                let states = current?.children.filter { $0.role == kAXMenuItemRole }
+                                    .compactMap { Self.playingState($0.title) }
                                 if states == [false] { return ExecOutcome(ok: true, via: "playback-menu") }
-                                Thread.sleep(forTimeInterval: 0.04)
                             }
                             return failure("playback_state_unknown")
                         }
