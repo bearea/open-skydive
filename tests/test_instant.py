@@ -666,3 +666,11 @@ def test_exact_app_actions(text, action):
     assert instant.installed_app("打开QQ音乐", names) == "QQMusic"
     for negative in ["不要退出QQ音乐", "退出QQ音乐然后关机", "关闭所有应用", "强制退出QQ音乐", "结束运行QQ音乐"]:
         assert instant.app_action(negative, names) is None
+
+
+@pytest.mark.parametrize("text", ["打开 Teams。", "打开 TEAMS", "打开 360 Teams", "打开三六零 Teams"])
+def test_teams_alias_targets_installed_client(text):
+    names = dict.fromkeys(("teams", "360teams", "三六零teams"), "360Teams")
+    assert instant.match(text, platform="macos", app_names=names).text == "360Teams"
+    for other in ("打开电视", "打开计时"):
+        assert instant.match(other, platform="macos", app_names=names) is None

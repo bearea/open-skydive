@@ -48,3 +48,13 @@ def test_command_filter_reduces_rumble_and_preserves_shape():
     assert result.shape == wave.shape and result.dtype == np.float32
     assert np.std(result) < np.std(wave) * .4
     assert not clean(np.zeros_like(wave)).any()
+
+
+def test_spoken_teams_survives_vocabulary_limit():
+    catalog = {f"app{i}": f"App{i}" for i in range(150)}
+    assert "Teams" not in vocabulary(catalog)
+    catalog.update({"teams": "360Teams", "360teams": "360Teams", "三六零teams": "360Teams"})
+    for partial in ("", "打开计时", "打开 teams"):
+        words = vocabulary(catalog, partial=partial)
+        assert len(words) <= 72
+        assert {"Teams", "360Teams"} <= set(words)

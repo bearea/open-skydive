@@ -17,6 +17,9 @@ def vocabulary(names, priority=(), partial=""):
     common = ("打开", "启动", *verbs.values(), "收起", "切换到", "浏览器", "管理后台",
               "计算器", "算一下", "乘以", "除以", "停止", "不要", "scroll", "click", "press", "zoom", "tab", "type")
     terms = {_key(word): word for word in common}
+    # Keep the spoken abbreviation even when the Latin vocabulary is crowded.
+    if names.get("teams") == "360Teams":
+        terms.update({"teams": "Teams", "360teams": "360Teams"})
     priority = {_key(w) for w in priority if isinstance(w, str)}
     partial = _key(partial)
     localized = {target for alias, target in names.items() if not alias.isascii()}
