@@ -860,7 +860,8 @@ final class AppState: ObservableObject {
                 if let error = l.error { self.overlay.model.showError(error) }
             }
         }
-        s.events.liveTranscript = { t in
+        s.events.liveTranscript = { [weak self, weak s] t in
+            guard let self, let s, self.session === s, self.listening || self.live else { return }
             if t.role=="user" {purple.words=t.text;purple.notice="";purple.update()}
         }
         s.events.say = { [weak self] text in
@@ -1024,12 +1025,13 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .idle)
     }
 
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
+    /// Do not let a late microphone callback restart a cancelled listening session.
+    private var voiceGeneration = UUID()
     private var preRoll=[Data]()
     private var frames=0, silence=0
     func toggleVoice(){
-        if waitingForVoice { waitingForVoice = false }
-        else if listening { stopListening() }
+        if live { setLive(false) }
+        else if waitingForVoice || listening { stopListening() }
         else { startListening() }
     }
     func startListening() {
@@ -1042,14 +1044,27 @@ final class AppState: ObservableObject {
             return
         }
         if MicStreamer.permission == .notDetermined {
-            AVCaptureDevice.requestAccess(for:.audio){[weak self] ok in DispatchQueue.main.async {if ok {self?.startListening()} else {purple.notice="请允许麦克风访问";purple.update()}}}
+            waitingForVoice = true
+            let ticket = voiceGeneration
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
+                DispatchQueue.main.async {
+                    guard let self, self.voiceGeneration == ticket, self.waitingForVoice else { return }
+                    self.waitingForVoice = false
+                    if ok { self.startListening() }
+                    else { purple.notice = "请允许麦克风访问"; purple.update() }
+                }
+            }
             return
         }
         session?.stopSpeaking()
         session?.resumeInput()
         purple.words="";purple.notice=""
         mic.onLevel = { level in DispatchQueue.main.async { purple.meter = CGFloat(level) } }
-        mic.onChunk={ [weak self] chunk in DispatchQueue.main.async {self?.receiveVoice(chunk)} }
+        let ticket = voiceGeneration
+        mic.onChunk = { [weak self] chunk in DispatchQueue.main.async {
+            guard let self, self.voiceGeneration == ticket else { return }
+            self.receiveVoice(chunk)
+        } }
         mic.deviceID=chosenMicrophone
         do {try mic.start(); listening=true}
         catch {purple.notice="麦克风不可用";purple.update()}
@@ -1077,10 +1092,23 @@ final class AppState: ObservableObject {
         if frames>0 {session?.endAudio()}
         frames=0;silence=0;preRoll.removeAll()
     }
-    func stopListening(){
-        guard listening,!live else{return}
-        listening=false;mic.stop();finishVoice()
-        purple.notice="";purple.words="";purple.update()
+    func stopListening() {
+        waitingForVoice = false
+        voiceGeneration = UUID()
+        guard listening, !live else { return }
+        listening = false
+        mic.onChunk = nil
+        mic.onLevel = nil
+        mic.stop()
+        // Only a natural pause submits speech. Closing the mic discards its tail.
+        frames = 0
+        silence = 0
+        preRoll.removeAll()
+        session?.cancelAudio()
+        purple.meter = 0
+        purple.notice = ""
+        purple.words = ""
+        purple.update()
     }
 
     // MARK: - Companion: microphone, answer, memory

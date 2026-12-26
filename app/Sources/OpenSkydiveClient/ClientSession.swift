@@ -392,6 +392,10 @@ public final class ClientSession {
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
 
+    public func cancelAudio() {
+        send("input.audio.cancel", [String: String]())
+    }
+
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     /// Planner context from the local memory ("" clears it on the brain).

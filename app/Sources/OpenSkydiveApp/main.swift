@@ -382,8 +382,19 @@ enum StatusIcon {
     }
 }
 
-/// Global hotkey with press and release (push to talk), via Carbon.
+/// Carbon may repeat key-down while Space is held. Toggle once per physical press.
+struct HotkeyLatch {
+    private var held = false
+
+    mutating func accept(down: Bool) -> Bool {
+        guard down != held else { return false }
+        held = down
+        return true
+    }
+}
+
 final class Hotkey {
+    private var latch = HotkeyLatch()
     var ref: EventHotKeyRef?
     var handler: EventHandlerRef?
     let id: UInt32
@@ -407,7 +418,9 @@ final class Hotkey {
                               MemoryLayout<EventHotKeyID>.size, nil, &hid)
             // Each shortcut has its own handler: pass the others' events on.
             guard hid.id == hk.id else { return OSStatus(eventNotHandledErr) }
-            if GetEventKind(event) == UInt32(kEventHotKeyPressed) { hk.down() } else { hk.up() }
+            let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+            guard hk.latch.accept(down: down) else { return noErr }
+            if down { hk.down() } else { hk.up() }
             return noErr
         }, 2, &types, me, &handler)
         let status = RegisterEventHotKey(keyCode, modifiers, EventHotKeyID(signature: OSType(0x4646_4C4C), id: id),

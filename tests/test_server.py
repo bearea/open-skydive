@@ -717,3 +717,29 @@ def test_mlx_repeated_launch_is_blocked_after_ack():
             s.request.assert_awaited_once()
 
     asyncio.run(run())
+
+
+def test_mic_off_discards_audio_and_cancels_only_speech(monkeypatch):
+    from unittest.mock import AsyncMock
+    from openskydive.audio.stt import FakeSTT
+
+    async def run():
+        s = Session(Config(stt="qwen3-asr:0.6b"))
+        s.emit = AsyncMock()
+        s.start = AsyncMock()
+        pcm = b"\x00\x10\x00\xf0" * 8000
+        monkeypatch.setattr("openskydive.server.session.make_stt", lambda *_: FakeSTT("嗯。"))
+        await s.listen(pcm)
+        s.start.assert_not_awaited()
+        s.audio.extend(pcm)
+        s.transcription = asyncio.create_task(asyncio.sleep(30))
+        s.job = asyncio.create_task(asyncio.sleep(30))
+        cancel = json.dumps({"type": "input.audio.cancel", "data": {}})
+        await s.receive(cancel)
+        assert not s.audio and s.transcription.cancelled()
+        assert not s.job.done()
+        s.voice_job = s.job
+        await s.receive(cancel)
+        assert s.job.cancelled()
+
+    asyncio.run(run())

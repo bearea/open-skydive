@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import struct
 import sys
 import unicodedata
@@ -185,6 +186,7 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self.voice_job = None
         self.caption = None
         self.caption_at = 0
         self.utterance_id = 0
@@ -446,6 +448,9 @@ class Session:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
             if self.cfg.stt in CAPTION_MODELS:
+                if re.fullmatch(r"[嗯呃啊唔哦哎呀\s。，、！!,.？?]+", text):
+                    await self.emit("live.transcript", role="user", text="", final=True)
+                    return
                 await self.emit("live.transcript", role="user", text=text, final=True)
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
@@ -457,6 +462,7 @@ class Session:
                 return
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
+                self.voice_job = self.job
         except MissingSTTKey as exc:
             self.last_error = str(exc)
             await self.emit(
@@ -496,6 +502,18 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+            case "input.audio.cancel":
+                self.utterance_id += 1
+                self.caption_at = 0
+                self.audio_overflow = False
+                self.audio.clear()
+                for pending in (self.caption, self.transcription):
+                    if pending and not pending.done():
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+                if self.job and self.job is self.voice_job and not self.job.done():
+                    await self.stop()
+                self.voice_job = None
             case "input.audio.end":
                 self.caption_at = 0
                 self.utterance_id += 1
