@@ -84,7 +84,7 @@ struct MacAppCatalog {
         "Google Chrome": ["浏览器", "谷歌浏览器", "Chrome", "Chrome浏览器"],
         "Safari": ["苹果浏览器", "Safari浏览器"], "Finder": ["访达"],
         "WeChat": ["微信"], "DingTalk": ["钉钉"], "TencentMeeting": ["腾讯会议"],
-        "wpsoffice": ["WPS"], "QQMusic": ["QQ音乐"], "360Teams": ["360团队", "三六零Teams", "Teams"],
+        "wpsoffice": ["WPS"], "QQMusic": ["QQ音乐"], "360Teams": ["360团队", "三六零Teams", "三百六十Teams", "Teams"],
         "Immersive Translate": ["沉浸式翻译"], "拾臻 · Glean": ["Glean", "拾臻"],
         "Telegram": ["电报"], "Yunshu": ["云枢", "云枢安全"], "iTerm": ["iTerm2"],
         "System Settings": ["系统设置", "系统偏好设置"], "Terminal": ["终端"],

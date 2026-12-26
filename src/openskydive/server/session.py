@@ -15,7 +15,7 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
-from ..audio.local_speech import CAPTION_MODELS
+from ..audio.local_speech import CAPTION_MODELS, QWEN_ASR, LocalTranscription
 from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
@@ -206,6 +206,8 @@ class Session:
         # until a client names one: the brain's own OS (platforms.py).
         self.platform = None
         self.app_names = {}
+        self.recent_installs = ()
+        self.partial_speech = ""
         self.last_error = None
         self.capabilities = set()
         self.acted = []  # (t, verb, line) for every acknowledged mutating command
@@ -426,11 +428,26 @@ class Session:
 
     def update_catalog(self, names):
         if resolve_platform(self.platform) == "macos" and isinstance(names, dict) and not self.target_app:
+            previous = set(self.app_names.values())
             self.app_names = {
                 k: v for k, v in names.items()
                 if isinstance(k, str) and 0 < len(k) <= 200 and isinstance(v, str)
                 and 0 < len(v) <= 200 and v.isprintable() and "/" not in v and not v.startswith("~")
             }
+
+            if previous:
+                installed = set(self.app_names.values())
+                added = sorted(installed - previous)
+                self.recent_installs = tuple(added + [n for n in self.recent_installs if n in installed])[:12]
+
+    def command_stt(self, partial=""):
+        stt = make_stt(self.cfg.stt, self.cfg)
+        if self.cfg.stt == QWEN_ASR and isinstance(stt, LocalTranscription) and self.app_names:
+            from .speech_vocab import vocabulary
+
+            priority = (*self.recent_installs, self.state.get("frontmost_app"))
+            stt.hotwords = vocabulary(self.app_names, priority, partial)
+        return stt
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -439,16 +456,17 @@ class Session:
         # Captions never enter the task queue. Only the final transcript can act.
         try:
             if heard_speech(pcm, 24000):
-                text = clean_transcript(await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000))
+                text = clean_transcript(await self.command_stt().transcribe(pcm, 24000))
                 if text and utterance == self.utterance_id:
+                    self.partial_speech = text
                     await self.emit("live.transcript", role="user", text=text, final=False)
         except Exception:
             return
 
-    async def listen(self, pcm):
+    async def listen(self, pcm, partial=""):
         try:
             # Silence is never transcribed (nor sent to a cloud speech service).
-            text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
+            text = await self.command_stt(partial).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
@@ -511,6 +529,7 @@ class Session:
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
             case "input.audio.cancel":
+                self.partial_speech = ""
                 self.utterance_id += 1
                 self.caption_at = 0
                 self.audio_overflow = False
@@ -523,6 +542,7 @@ class Session:
                     await self.stop()
                 self.voice_job = None
             case "input.audio.end":
+                partial, self.partial_speech = self.partial_speech, ""
                 self.caption_at = 0
                 self.utterance_id += 1
                 if self.audio_overflow:
@@ -544,7 +564,7 @@ class Session:
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), partial))
                 self.audio.clear()
             case "input.text.append":
                 if self.turn_busy() or (self.transcription and not self.transcription.done()):

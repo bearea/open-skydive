@@ -1,0 +1,49 @@
+"""Short, per-utterance vocabulary hints for local Qwen3-ASR only."""
+import re
+from itertools import zip_longest
+
+from ..instant import _ACTIONS
+
+
+def _key(word):
+    return word.lower().replace(" ", "").removesuffix(".app")
+
+
+def vocabulary(names, priority=(), partial=""):
+    # Take one representative verb per Brain action instead of every synonym.
+    verbs = {}
+    for word, action in _ACTIONS.items():
+        verbs.setdefault(action, word)
+    common = ("打开", "启动", *verbs.values(), "收起", "切换到", "浏览器", "管理后台",
+              "计算器", "算一下", "乘以", "除以", "停止", "不要", "scroll", "click", "press", "zoom", "tab", "type")
+    terms = {_key(word): word for word in common}
+    priority = {_key(w) for w in priority if isinstance(w, str)}
+    partial = _key(partial)
+    localized = {target for alias, target in names.items() if not alias.isascii()}
+    highlighted, chinese, latin = [], [], []
+    for alias, target in names.items():
+        if alias.endswith(".app"):
+            continue
+        canonical = target.removesuffix(".app")
+        name = canonical if _key(canonical) == alias else alias
+        if not re.fullmatch(r"[\w .·+&-]{2,32}", name):
+            continue
+        overlap = any(alias[i:i+2] in partial for i in range(len(alias)-1))
+        if overlap or _key(target) in priority or alias in priority:
+            highlighted.append((not overlap, name))
+        elif not name.isascii():
+            # A mixed-case product name often has a short Chinese alias.
+            product = any(c.isupper() for c in canonical[1:]) and " " not in canonical
+            chinese.append((not product, not any(c.isascii() for c in name), len(name), name))
+        else:
+            latin.append((not any(c.isdigit() for c in name), target in localized, " " in name, len(name), name))
+
+    # Alternate languages so that neither set crowds out the other.
+    ordered = [name for _, name in sorted(highlighted)]
+    for pair in zip_longest(sorted(chinese), sorted(latin)):
+        ordered.extend(item[-1] for item in pair if item)
+    for word in ordered:
+        terms.setdefault(_key(word), word)
+        if len(terms) == 72:
+            break
+    return tuple(terms.values())

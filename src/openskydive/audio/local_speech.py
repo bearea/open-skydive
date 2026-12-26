@@ -407,7 +407,7 @@ class Model:
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
 
-    def transcribe(self, pcm: bytes, rate: int, language_hint: str = "") -> str:
+    def transcribe(self, pcm: bytes, rate: int, language_hint: str = "", hotwords: tuple[str, ...] = ()) -> str:
         np = self.np
         wave = np.frombuffer(pcm[: len(pcm) // 2 * 2], np.int16).astype(np.float32) / 32768
         if rate != RATE and len(wave):
@@ -421,7 +421,10 @@ class Model:
             from .stt import language_name
 
             hint = language_name(language_hint) if language_hint else None
-            return self.asr.generate(wave.astype(np.float32), language=hint, max_tokens=limit).text.strip()
+            from .command_filter import clean
+
+            return self.asr.generate(clean(wave), language=hint, max_tokens=limit,
+                                     hotwords=list(hotwords) or None).text.strip()
         # The loaded model is shared. Override its default only for this utterance.
         options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
@@ -431,7 +434,7 @@ _model: Model | None = None
 _lock = threading.Lock()  # one load, and one utterance at a time
 
 
-def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = "") -> str:
+def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = "", hotwords: tuple[str, ...] = ()) -> str:
     global _model
     with _lock:
         if _model is None or _model.spec != spec:
@@ -439,7 +442,11 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = ""
                 raise LocalSpeechError(why)
             _model = None  # free the other one first
             _model = Model(spec)
-        return _model.transcribe(pcm, rate, language_hint) if pcm is not None else ""
+        if pcm is None:
+            return ""
+        if hotwords:
+            return _model.transcribe(pcm, rate, language_hint, hotwords)
+        return _model.transcribe(pcm, rate, language_hint)
 
 
 def preload(spec: str) -> None:
@@ -452,6 +459,7 @@ class LocalTranscription:
     def __init__(self, spec: str, language_hint: str = ""):
         self.name = spec
         self.language_hint = language_hint
+        self.hotwords: tuple[str, ...] = ()
         self.last_ms = 0.0
 
     async def warm(self) -> None:
@@ -460,6 +468,7 @@ class LocalTranscription:
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         t0 = time.perf_counter()
-        text = await asyncio.to_thread(_run, self.name, pcm, rate, self.language_hint)
+        args = (self.hotwords,) if self.hotwords else ()
+        text = await asyncio.to_thread(_run, self.name, pcm, rate, self.language_hint, *args)
         self.last_ms = (time.perf_counter() - t0) * 1000
         return text
