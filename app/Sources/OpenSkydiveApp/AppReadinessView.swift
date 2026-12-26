@@ -50,7 +50,7 @@ struct AppReadinessView: View {
     private var selected: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
 
     private var checks: [Check] {
-        [brainCheck, disclosureCheck, modelCheck, screenCheck, frameCheck, shortcutCheck,
+        [brainCheck, disclosureCheck, modelCheck] + (state.bundledCommands ? [] : [screenCheck, frameCheck]) + [shortcutCheck,
          permissionCheck("Accessibility", granted: accessibilityGranted,
                          detail: "Needed to read app controls and operate them."),
          microphoneCheck, privateTargetCheck]
@@ -213,7 +213,7 @@ struct AppReadinessView: View {
                 if selected.keyAccount.map({ !KeychainStore.has(account: $0) }) == true {
                     Button("Open API key settings", action: openModels)
                 }
-                if (!screenGranted && !state.hasRecentScreenFrame) || !accessibilityGranted || (state.captureMode == .app && state.sharedApp == nil) {
+                if (!state.bundledCommands && !screenGranted && !state.hasRecentScreenFrame) || !accessibilityGranted || (state.captureMode == .app && state.sharedApp == nil) {
                     Button("Open privacy settings", action: openPrivacy)
                 }
                 if state.talkShortcutRegistered == false {

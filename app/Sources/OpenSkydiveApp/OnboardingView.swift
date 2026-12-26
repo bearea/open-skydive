@@ -300,7 +300,7 @@ struct OnboardingView: View {
 
     var footerNote: String? {
         switch flow.step {
-        case .permissions: return "\(grantedCount) of 3 allowed"
+        case .permissions: return "\(grantedCount) of \(state.bundledCommands ? 2 : 3) allowed"
         case .firstTry where !flow.canFinish(facts): return "Agree to what is sent first"
         default: return nil
         }
@@ -599,7 +599,7 @@ struct OnboardingView: View {
     var axGranted: Bool { previewGrants?[0] ?? perms.accessibility }
     var screenGranted: Bool { previewGrants?[1] ?? perms.screen }
     var micGranted: Bool { previewGrants?[2] ?? (mic.status == .authorized) }
-    var grantedCount: Int { [axGranted, screenGranted, micGranted].filter { $0 }.count }
+    var grantedCount: Int { (state.bundledCommands ? [axGranted, micGranted] : [axGranted, screenGranted, micGranted]).filter { $0 }.count }
 
     @ViewBuilder var permissionsStep: some View {
         VStack(spacing: 10) {
@@ -608,10 +608,12 @@ struct OnboardingView: View {
                           granted: axGranted, button: "Open Settings") {
                 PermissionsModel.open("Privacy_Accessibility")
             }
-            permissionRow(icon: "rectangle.dashed.badge.record", name: "Screen Recording",
-                          why: "See your screen, so it knows where to click.",
-                          granted: screenGranted, button: "Open Settings") {
-                PermissionsModel.open("Privacy_ScreenCapture")
+            if !state.bundledCommands {
+                permissionRow(icon: "rectangle.dashed.badge.record", name: "Screen Recording",
+                              why: "See your screen, so it knows where to click.",
+                              granted: screenGranted, button: "Open Settings") {
+                    PermissionsModel.open("Privacy_ScreenCapture")
+                }
             }
             permissionRow(icon: "mic.fill", name: "Microphone",
                           why: "Hear you while listening is on.",

@@ -337,8 +337,10 @@ struct SettingsView: View {
             }
             memorySection
             Section(header: FormHeader("Permissions")) {
-                permissionRow("Screen Recording", CGPreflightScreenCaptureAccess()) {
-                    PermissionsModel.open("Privacy_ScreenCapture")
+                if !state.bundledCommands {
+                    permissionRow("Screen Recording", CGPreflightScreenCaptureAccess()) {
+                        PermissionsModel.open("Privacy_ScreenCapture")
+                    }
                 }
                 permissionRow("Accessibility", AXIsProcessTrusted()) {
                     PermissionsModel.open("Privacy_Accessibility")

@@ -442,7 +442,8 @@ final class AppState: ObservableObject {
             modelSetup: modelSetup,
             brain: brainState,
             disclosureAccepted: disclosureAccepted,
-            talkShortcutRegistered: talkShortcutRegistered
+            talkShortcutRegistered: talkShortcutRegistered,
+            requiresScreen: !bundledCommands
         ))
     }
 

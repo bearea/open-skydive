@@ -35,7 +35,7 @@ public struct AppReadinessRecord: Codable, Equatable, Sendable {
     public init(checkedAt: Date = Date(), appVersion: String, screenRecording: Bool,
                 screenFramesSeen: Bool, screenFrameAt: Date?, accessibility: Bool, microphone: String,
                 provider: String, modelSetup: String, brain: String,
-                disclosureAccepted: Bool, talkShortcutRegistered: Bool?) {
+                disclosureAccepted: Bool, talkShortcutRegistered: Bool?, requiresScreen: Bool = true) {
         self.checkedAt = ISO8601DateFormatter().string(from: checkedAt)
         self.appVersion = appVersion
         self.screenRecording = screenRecording
@@ -49,8 +49,8 @@ public struct AppReadinessRecord: Codable, Equatable, Sendable {
         self.disclosureAccepted = disclosureAccepted
         self.talkShortcutRegistered = talkShortcutRegistered
         var issues: [String] = []
-        if !screenRecording && !screenFramesSeen { issues.append("screen-recording") }
-        if brain == "connected" && !screenFramesSeen { issues.append("screen-capture-stream") }
+        if requiresScreen && !screenRecording && !screenFramesSeen { issues.append("screen-recording") }
+        if requiresScreen && brain == "connected" && !screenFramesSeen { issues.append("screen-capture-stream") }
         if !accessibility { issues.append("accessibility") }
         if microphone == "denied" || microphone == "restricted" { issues.append("microphone") }
         if modelSetup == "attention" { issues.append("model-setup") }
