@@ -500,7 +500,10 @@ class Session:
                 if stream is not None:
                     try:
                         text = await stream.finish()
-                    except Exception:
+                        log(f"ASR doubao rate={doubao.RATE} second_pass={getattr(stream, 'second_pass', False)} "
+                            f"has_text={bool(text)}")
+                    except Exception as exc:
+                        log(f"ASR doubao error={type(exc).__name__} fallback=qwen3-asr")
                         # Never resend audio or execute partial captions. Only this
                         # utterance falls back to the installed offline model.
                         from .speech_vocab import vocabulary

@@ -83,3 +83,55 @@ def test_only_complete_voice_executes_once(monkeypatch, offline):
             assert calls == ["voice", "voice"] + (["fallback"] if offline else [])
 
     asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_latest_ime_version_refreshes(monkeypatch):
+    import plistlib
+
+    versions = iter(["1.9", "1.10", "2.0", "1.10", "bad", ""])
+
+    def read(path):
+        return plistlib.dumps({"CFBundleShortVersionString": next(versions)})
+
+    monkeypatch.setattr(doubao.Path, "read_bytes", read)
+    assert doubao.ime_user_agent() == "DoubaoIme/1.10"
+    assert doubao.ime_user_agent() == "DoubaoIme/2.0"
+    assert doubao.ime_user_agent() == "LocalSkydive"
+
+
+def test_ime_pcm_and_vocabulary(monkeypatch):
+    frames = []
+
+    class Encoder:
+        def opus_encoder_create(self, rate, channels, *_):
+            assert (rate, channels) == (24000, 1)
+            return 1
+
+        def opus_encode(self, encoder, data, samples, *_):
+            assert samples == 480
+            frames.append(data)
+            return 1
+
+        def opus_encoder_destroy(self, encoder):
+            frames.append(None)
+
+    class Socket:
+        async def send(self, packet):
+            pass
+
+    g = doubao.Gateway()
+    g.device, g.rate, g.token, g.lib = "test", 1, "test", Encoder()
+    monkeypatch.setattr(doubao, "gateway", g)
+    assert "disable_user_words" not in g.session()["extra"]
+    assert g.session()["audio_info"]["sample_rate"] == 24000
+    pcm = bytes(range(256)) * 8
+
+    async def run():
+        stream = object.__new__(doubao.Stream)
+        stream.queue = asyncio.Queue()
+        for chunk in (pcm[:400], pcm[400:], None):
+            stream.queue.put_nowait(chunk)
+        await stream.send(Socket(), "test")
+
+    asyncio.run(run())
+    assert frames == [pcm[:960], pcm[960:1920], pcm[1920:].ljust(960, b"\0"), None]

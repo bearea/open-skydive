@@ -8,6 +8,8 @@ import asyncio
 import ctypes as ct
 import ctypes.util
 import json
+import plistlib
+import re
 import time
 import uuid
 from pathlib import Path
@@ -19,6 +21,29 @@ from .doubao_protocol import HOST, parse, request
 
 SPEC = "doubao:ime"
 STATE = Path.home() / "Library/Application Support/Local Skydive/Doubao"
+
+
+# Local Skydive sends 24 kHz, mono, little-endian PCM16. One Opus
+# packet covers 20 ms. Encode that stream directly without resampling it.
+RATE = 24_000
+FRAME_SAMPLES = RATE // 50
+FRAME_BYTES = FRAME_SAMPLES * 2
+
+
+def ime_user_agent():
+    """Re-read installed bundles for each new session, including after IME upgrades."""
+    versions = []
+    for base in (Path("/Library"), Path.home() / "Library"):
+        path = base / "Input Methods/DoubaoIme.app/Contents/Info.plist"
+        try:
+            version = plistlib.loads(path.read_bytes()).get("CFBundleShortVersionString")
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            continue
+        if isinstance(version, str) and re.fullmatch(r"[0-9]{1,9}(?:[.][0-9]{1,9}){0,4}", version):
+            versions.append(version)
+    if not versions:
+        return "LocalSkydive"
+    return "DoubaoIme/" + max(versions, key=lambda v: tuple(map(int, v.split("."))))
 
 
 class Gateway:
@@ -43,7 +68,7 @@ class Gateway:
 
     def session(self):
         return {
-            "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": 16000},
+            "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": RATE},
             "enable_punctuation": True,
             "enable_speech_rejection": False,
             "extra": {
@@ -56,19 +81,11 @@ class Gateway:
                 "enable_text_post_process": True,
                 "asr_text_post_process_type": "last_post_process",
                 "input_mode": "tool",
-                "disable_user_words": True,
             },
         }
 
 
 gateway = Gateway()
-
-
-def convert(pcm):
-    import numpy as np
-
-    samples = np.frombuffer(pcm, dtype="<i2")
-    return np.interp(np.arange(0, len(samples), 1.5), np.arange(len(samples)), samples).astype("<i2").tobytes()
 
 
 async def receive(ws):
@@ -82,13 +99,14 @@ async def receive(ws):
 class Stream:
     def __init__(self, preview):
         self.queue = asyncio.Queue()
+        self.second_pass = False
         self.preview = preview
         self.task = asyncio.create_task(self.run())
 
     async def send(self, ws, rid):
         lib = gateway.lib
         err = ct.c_int()
-        encoder = lib.opus_encoder_create(16000, 1, 2049, ct.byref(err))
+        encoder = lib.opus_encoder_create(RATE, 1, 2049, ct.byref(err))
         if not encoder or err.value:
             raise RuntimeError("Opus encoder unavailable")
         output = ct.create_string_buffer(4096)
@@ -97,7 +115,7 @@ class Stream:
 
         async def audio(frame, last):
             nonlocal index
-            size = lib.opus_encode(encoder, frame, 320, output, len(output))
+            size = lib.opus_encode(encoder, frame, FRAME_SAMPLES, output, len(output))
             if size <= 0:
                 raise RuntimeError("Opus encoding failed")
             extra = {"finish_audio": True, "force_twopass": True} if last else {}
@@ -118,10 +136,10 @@ class Stream:
             while (chunk := await self.queue.get()) is not None:
                 pending.extend(chunk)
                 # Carry partial frames across arbitrary microphone buffer boundaries.
-                while len(pending) >= 960:
-                    await audio(convert(bytes(pending[:960])), False)
-                    del pending[:960]
-            await audio(convert(bytes(pending).ljust(960, b"\0")), True)
+                while len(pending) >= FRAME_BYTES:
+                    await audio(bytes(pending[:FRAME_BYTES]), False)
+                    del pending[:FRAME_BYTES]
+            await audio(bytes(pending).ljust(FRAME_BYTES, b"\0"), True)
             await ws.send(request("FinishSession", gateway.token, rid))
         finally:
             lib.opus_encoder_destroy(encoder)
@@ -137,6 +155,7 @@ class Stream:
                 if not text:
                     continue
                 if (item.get("extra") or {}).get("nonstream_result"):
+                    self.second_pass = True
                     corrected = text
                 if text != last and not corrected:
                     await self.preview(text)
@@ -152,7 +171,7 @@ class Stream:
             f"wss://{HOST}/ocean/api/v1/ws?{query}",
             proxy=None,
             compression=None,
-            user_agent_header="DoubaoIme/1.0.2",
+            user_agent_header=ime_user_agent(),
             open_timeout=4,
             close_timeout=0.2,
             additional_headers={"proto-version": "v2", "x-custom-keepalive": "true"},
