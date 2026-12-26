@@ -862,7 +862,15 @@ final class AppState: ObservableObject {
         }
         s.events.liveTranscript = { [weak self, weak s] t in
             guard let self, let s, self.session === s, self.listening || self.live else { return }
-            if t.role=="user" {purple.words=t.text;purple.notice="";purple.update()}
+            if t.role == "user" {
+                if t.final == true {
+                    self.transcribing = false
+                    self.voiceReady = true
+                }
+                purple.words = t.text
+                purple.notice = t.final == true && t.text.isEmpty ? "没听清，请再说一次" : ""
+                purple.update()
+            }
         }
         s.events.say = { [weak self] text in
             purple.notice=text;purple.update()
@@ -876,7 +884,11 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
-            purple.notice = e.message == "No speech heard" ? "" : e.message
+            if e.code == "audio" || e.code == "busy" {
+                self?.transcribing = false
+                purple.words = ""
+            }
+            purple.notice = e.message == "No speech heard" ? "没听清，请再说一次" : e.message
             purple.update()
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
         }
@@ -1028,7 +1040,10 @@ final class AppState: ObservableObject {
     /// Do not let a late microphone callback restart a cancelled listening session.
     private var voiceGeneration = UUID()
     private var preRoll=[Data]()
-    private var frames=0, silence=0
+    private var endpoint = VoiceEndpoint()
+    private(set) var transcribing = false
+    private(set) var voiceReady = false
+    private var quietChunks = 0
     func toggleVoice(){
         if live { setLive(false) }
         else if waitingForVoice || listening { stopListening() }
@@ -1076,21 +1091,32 @@ final class AppState: ObservableObject {
     private func receiveVoice(_ chunk:Data){
         guard listening,status == .connected else{return}
         let rms=chunk.withUnsafeBytes{AudioLevel.rms(Array($0.bindMemory(to:Int16.self)))}
-        if frames==0 {
+        switch endpoint.feed(rms) {
+        case .idle:
             preRoll.append(chunk)
-            if preRoll.count>6 {preRoll.removeFirst()}
-            guard rms>0.007 else{return}
-            purple.notice="";purple.words="";purple.update()
+            if preRoll.count > 6 { preRoll.removeFirst() }
+            quietChunks += 1
+            if quietChunks == 125 && !voiceReady && !transcribing && purple.notice.isEmpty {
+                purple.notice = "未检测到说话声，请检查麦克风"
+                purple.update()
+            }
+        case .begin:
+            quietChunks = 0
+            voiceReady = false
+            purple.notice = ""
+            purple.words = ""
+            purple.update()
             preRoll.forEach(sendVoice)
             preRoll.removeAll()
-        } else {sendVoice(chunk)}
-        frames+=1
-        silence=rms<0.005 ? silence+1 : 0
-        if silence>=14 || frames>=600 {finishVoice()}
-    }
-    private func finishVoice(){
-        if frames>0 {session?.endAudio()}
-        frames=0;silence=0;preRoll.removeAll()
+            sendVoice(chunk)
+        case .append:
+            sendVoice(chunk)
+        case .finish:
+            sendVoice(chunk)
+            transcribing = true
+            purple.update()
+            session?.endAudio()
+        }
     }
     func stopListening() {
         waitingForVoice = false
@@ -1101,8 +1127,10 @@ final class AppState: ObservableObject {
         mic.onLevel = nil
         mic.stop()
         // Only a natural pause submits speech. Closing the mic discards its tail.
-        frames = 0
-        silence = 0
+        endpoint = VoiceEndpoint()
+        quietChunks = 0
+        voiceReady = false
+        transcribing = false
         preRoll.removeAll()
         session?.cancelAudio()
         purple.meter = 0
@@ -1212,6 +1240,10 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        if listening && t.state == "active" && t.origin == "user" {
+            transcribing = false
+            voiceReady = true
+        }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),

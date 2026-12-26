@@ -245,8 +245,10 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       detail = "请查看操作确认"
     } else if busy {
       detail = app.label == .thinking ? "正在思考" : "正在执行"
+    } else if mic && app.transcribing {
+      detail = "正在转写"
     } else if mic {
-      detail = "正在聆听"
+      detail = app.voiceReady ? "可以继续说" : "正在聆听"
     } else {
       detail = ""
     }
