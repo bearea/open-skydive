@@ -179,6 +179,10 @@ def ws_logger() -> logging.Logger:
 
 
 async def serve(host, port, cfg):
+    if cfg.stt == "whisper:small":
+        from ..audio.local_speech import preload
+
+        preload(cfg.stt)
     hub = Hub(cfg)
     path = socket_path(port)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):

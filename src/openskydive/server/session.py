@@ -184,6 +184,9 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self.caption = None
+        self.caption_at = 0
+        self.utterance_id = 0
         self.display = 0
         self.live = None
         # Set from session.create: the app the client aims input at, if any.
@@ -363,6 +366,10 @@ class Session:
                 self.audio_overflow = True
                 return
             self.audio.extend(payload)
+            if (self.cfg.stt == "whisper:small" and len(self.audio) - self.caption_at >= 30720
+                    and (self.caption is None or self.caption.done())):
+                self.caption_at = len(self.audio)
+                self.caption = asyncio.create_task(self.preview_audio(bytes(self.audio), self.utterance_id))
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
@@ -408,6 +415,16 @@ class Session:
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
+    async def preview_audio(self, pcm, utterance):
+        # Captions never enter the task queue. Only the final transcript can act.
+        try:
+            if heard_speech(pcm, 24000):
+                text = clean_transcript(await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000))
+                if text and utterance == self.utterance_id:
+                    await self.emit("live.transcript", role="user", text=text, final=False)
+        except Exception:
+            return
+
     async def listen(self, pcm):
         try:
             # Silence is never transcribed (nor sent to a cloud speech service).
@@ -418,6 +435,8 @@ class Session:
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
+            if self.cfg.stt == "whisper:small":
+                await self.emit("live.transcript", role="user", text=text, final=True)
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
                 # a task runs (a new task would only be refused as busy).
@@ -465,6 +484,8 @@ class Session:
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
             case "input.audio.end":
+                self.caption_at = 0
+                self.utterance_id += 1
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.audio.clear()
@@ -475,7 +496,10 @@ class Session:
                         "time. Nothing was sent. Say it in shorter parts, or type it.",
                     )
                     return
-                if not self.audio or self.transcription and not self.transcription.done():
+                if self.transcription and not self.transcription.done():
+                    self.audio.clear()
+                    raise ValueError("busy")
+                if not self.audio:
                     raise ValueError("missing audio or busy")
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
@@ -1027,7 +1051,7 @@ class Session:
         if self.live is not None:
             self.live.cancel_tools()
         self.fresh_after = self.clock.now()
-        for job in (self.transcription, self.job):
+        for job in (self.caption, self.transcription, self.job):
             if job and not job.done() and job != asyncio.current_task():
                 job.cancel()
                 await asyncio.gather(job, return_exceptions=True)

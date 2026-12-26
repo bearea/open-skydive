@@ -646,3 +646,28 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
 
     asyncio.run(run())
     assert sent == []
+
+
+def test_whisper_preview_never_starts_a_task(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from openskydive.audio.stt import FakeSTT
+
+    async def run():
+        s = Session(Config(stt="whisper:small"))
+        s.emit = AsyncMock()
+        s.start = AsyncMock()
+        pcm = b"\x00\x10\x00\xf0" * 8000
+        monkeypatch.setattr("openskydive.server.session.make_stt", lambda *_: FakeSTT("打开浏览器"))
+        s.media(HEADER.pack(2, 0, 1) + pcm)
+        await s.caption
+        s.emit.assert_awaited_once_with("live.transcript", role="user", text="打开浏览器", final=False)
+        s.start.assert_not_awaited()
+        await s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
+        await s.transcription
+        s.start.assert_awaited_once_with("打开浏览器", user=True)
+        s.emit.assert_awaited_with("live.transcript", role="user", text="打开浏览器", final=True)
+        await s.preview_audio(pcm, 0)
+        assert s.emit.await_count == 2
+
+    asyncio.run(run())
