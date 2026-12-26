@@ -7,7 +7,7 @@ from openskydive.server import intent_router
 from test_instant import NoNetwork, ack, client, send, until
 
 
-@pytest.mark.parametrize("text", ["我准备退出微信", "关闭微信会有什么后果", "有办法打开微信么", "请勿关闭微信", "退出微信帐号", "微信自动退出", "退出微信然后打开计算器", "不要隐藏微信", "微信和计算器都关掉"])
+@pytest.mark.parametrize("text", ["最小化微信会怎样", "怎样恢复微信", "我准备退出微信", "关闭微信会有什么后果", "有办法打开微信么", "请勿关闭微信", "退出微信帐号", "微信自动退出", "退出微信然后打开计算器", "不要隐藏微信", "微信和计算器都关掉"])
 def test_unsupported_speech_abstains_before_encoding(text):
     assert intent_router.preview(text, {"微信": "WeChat", "计算器": "Calculator"}) is None
 
