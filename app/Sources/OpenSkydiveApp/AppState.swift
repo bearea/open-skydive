@@ -1069,6 +1069,15 @@ final class AppState: ObservableObject {
     private(set) var controlHeld = false
     private(set) var heldDuration = 0.0
 
+    let controlRelease = ControlReleaseDelay()
+
+    func resumeControlTalk() -> Bool {
+        guard controlHeld, controlRelease.isPending else { return false }
+        controlRelease.cancel()
+        purple.update()
+        return true
+    }
+
     func beginControlTalk() {
         guard !live, !listening, !waitingForVoice, !transcribing, current == nil else { return }
         controlHeld = true
@@ -1084,6 +1093,16 @@ final class AppState: ObservableObject {
             stopListening()
             return
         }
+        let generation = voiceGeneration
+        controlRelease.schedule { [weak self] in
+            guard let self, self.voiceGeneration == generation, self.controlHeld, self.listening else { return }
+            guard self.status == .connected else { self.stopListening(); return }
+            self.flushControlTalk()
+        }
+        purple.update()
+    }
+
+    private func flushControlTalk() {
         // stop() flushes the partial 40 ms chunk via onChunk. Process its
         // queued callback before the single end-of-utterance event.
         let ticket = voiceGeneration
@@ -1206,6 +1225,7 @@ final class AppState: ObservableObject {
         }
     }
     func stopListening() {
+        controlRelease.cancel()
         controlHeld = false
         waitingForVoice = false
         voiceGeneration = UUID()

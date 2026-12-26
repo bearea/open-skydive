@@ -91,3 +91,28 @@ import Testing
     #expect(g.elapsed() == .none)
     #expect(g.change(control: false, alone: true, controlKey: true) == .none)
 }
+
+@MainActor @Test func controlReleaseKeepsHalfSecondOfAudio() async throws {
+    let delay = ControlReleaseDelay()
+    let start = ProcessInfo.processInfo.systemUptime
+    var elapsed = [Double]()
+    delay.schedule { elapsed.append(ProcessInfo.processInfo.systemUptime - start) }
+    #expect(delay.isPending)
+    #expect(elapsed.isEmpty)
+    try await Task.sleep(nanoseconds: 700_000_000)
+    #expect(elapsed.count == 1)
+    #expect((elapsed.first ?? 0) >= 0.5)
+    #expect(!delay.isPending)
+}
+
+@MainActor @Test func controlReleaseCancelsStaleSubmission() async throws {
+    let delay = ControlReleaseDelay()
+    var submissions = [Int]()
+    delay.schedule { submissions.append(1) }
+    try await Task.sleep(nanoseconds: 50_000_000)
+    delay.cancel()
+    #expect(!delay.isPending)
+    delay.schedule { submissions.append(2) }
+    try await Task.sleep(nanoseconds: 700_000_000)
+    #expect(submissions == [2])
+}

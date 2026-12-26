@@ -303,6 +303,8 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       detail = app.label == .thinking ? "正在思考" : "正在执行"
     } else if app.transcribing {
       detail = "正在转写"
+    } else if app.controlRelease.isPending {
+      detail = "正在收尾录音…"
     } else if app.controlHeld {
       detail = app.heldDuration == 0 ? "正在启动麦克风…" : "正在录音，松开发送"
     } else if mic {

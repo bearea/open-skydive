@@ -192,7 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openHotkey = nil
         var taken: [String] = []
         refreshIndicator()
-        let h = ControlTalk(begin: { [weak self] in self?.state.beginControlTalk() },
+        let h = ControlTalk(resume: { [weak self] in self?.state.resumeControlTalk() ?? false },
+                            begin: { [weak self] in self?.state.beginControlTalk() },
                             finish: { [weak self] submit in self?.state.finishControlTalk(submit: submit) })
         hotkey = h
         state.talkShortcutRegistered = h.registered

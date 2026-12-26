@@ -39,11 +39,13 @@ final class ControlTalk {
     private var tap: CFMachPort?
     private var timer: Timer?
     private var missing = 0
+    private let resume: () -> Bool
     private let begin: () -> Void
     private let finish: (Bool) -> Void
     var registered: Bool { tap != nil }
 
-    init(begin: @escaping () -> Void, finish: @escaping (Bool) -> Void) {
+    init(resume: @escaping () -> Bool, begin: @escaping () -> Void, finish: @escaping (Bool) -> Void) {
+        self.resume = resume
         self.begin = begin
         self.finish = finish
         let events: [CGEventType] = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown,
@@ -85,6 +87,7 @@ final class ControlTalk {
         if gesture.phase != .recording && gesture.phase != .arming { timer?.invalidate() }
         switch action {
         case .arm:
+            if resume() { _ = gesture.elapsed() }
             // Let normal shortcuts pass before touching the microphone.
             let started = ProcessInfo.processInfo.systemUptime
             missing = 0
@@ -117,5 +120,27 @@ final class ControlTalk {
     deinit {
         timer?.invalidate()
         if let tap { CFMachPortInvalidate(tap) }
+    }
+}
+
+/// Keep streaming the same utterance briefly after key-up to retain final syllables.
+final class ControlReleaseDelay {
+    private var pending: Task<Void, Never>?
+    var isPending: Bool { pending != nil }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+
+    func schedule(_ finish: @escaping () -> Void) {
+        cancel()
+        pending = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 500_000_000) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pending = nil
+            finish()
+        }
     }
 }
