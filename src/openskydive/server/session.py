@@ -1037,6 +1037,7 @@ class Session:
         "no_window": "没有可以操作的窗口",
         "no_app_window": "没有找到可操作的窗口",
         "minimize_unconfirmed": "未能确认窗口已最小化",
+        "playback_state_unknown": "无法确认播放器状态，请检查播放控件",
         "close_unconfirmed": "未能确认窗口已关闭，请检查应用提示",
         "window_unsupported": "该窗口不支持此操作，请检查辅助功能权限",
         "app_action_refused": "应用没有接受操作请求",

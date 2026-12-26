@@ -150,7 +150,19 @@ extension Executor {
                 let items = menu.children.filter { $0.role == kAXMenuItemRole && Self.playingState($0.title) != nil }
                 if items.count == 1, let item = items.first, item.enabled {
                     if Self.playingState(item.title) == (action == "play") { return ExecOutcome(ok: true, via: "noop") }
-                    if item.perform(kAXPressAction) { return ExecOutcome(ok: true, via: "playback-menu") }
+                    if item.perform(kAXPressAction) {
+                        // A closed player window can still be playing. Confirm the
+                        // menu switched to Play; never toggle again on timeout.
+                        if action == "pause" {
+                            for _ in 0..<16 {
+                                let states = menu.children.compactMap { Self.playingState($0.title) }
+                                if states == [false] { return ExecOutcome(ok: true, via: "playback-menu") }
+                                Thread.sleep(forTimeInterval: 0.04)
+                            }
+                            return failure("playback_state_unknown")
+                        }
+                        return ExecOutcome(ok: true, via: "playback-menu")
+                    }
                 }
             }
             let bars = root.allWindows.flatMap { $0.children }.filter {
@@ -175,6 +187,17 @@ extension Executor {
             }
             if states[0].1 == (action == "play") { return ExecOutcome(ok: true, via: "noop") }
             ok = states[0].0.perform(kAXPressAction)
+            if ok && action == "pause" {
+                let button = states[0].0
+                for _ in 0..<16 {
+                    let labels = [button.title, button.label, button.value ?? "", button.string(kAXHelpAttribute) ?? ""]
+                    if Set(labels.compactMap(Self.playingState)) == [false] {
+                        return ExecOutcome(ok: true, via: "playback-button")
+                    }
+                    Thread.sleep(forTimeInterval: 0.04)
+                }
+                return failure("playback_state_unknown")
+            }
         case "activate", "restore":
             if app.isHidden { _ = app.unhide() }
             if let win = root.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }),
