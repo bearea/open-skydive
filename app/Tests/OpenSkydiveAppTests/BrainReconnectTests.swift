@@ -106,3 +106,17 @@ private func localState() -> AppState {
     try await waitForConnection(after: previous)
     #expect(state.brain.process !== process)
 }
+
+@Test func vlShutdownReapsOnlyItsOwnChildEvenWhenTermIsIgnored() throws {
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sh")
+    child.arguments = ["-c", "trap '' TERM; echo ready; exec /bin/sleep 5"]
+    let ready = Pipe()
+    child.standardOutput = ready
+    try child.run()
+    _ = ready.fileHandleForReading.readData(ofLength: 6)
+    LocalRuntime.stopChild(child)
+    #expect(!child.isRunning)
+    #expect(child.terminationReason == .uncaughtSignal)
+    LocalRuntime.stopChild(child)
+}

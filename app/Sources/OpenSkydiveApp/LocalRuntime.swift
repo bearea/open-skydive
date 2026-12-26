@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import OpenSkydiveClient
 
@@ -40,9 +41,21 @@ final class LocalRuntime {
       self.owner = owner
     } catch { purple.notice = "本地 MLX 未启动" }
   }
+  /// Reap only our own MLX child before the same port can be reused.
+  /// Closing stdin wakes native_mlx.py even during a request. A process
+  /// still importing Python modules may not yet have installed that watcher.
+  static func stopChild(_ child: Process) {
+    guard child.isRunning else { return }
+    child.terminate()
+    let deadline = DispatchTime.now() + .milliseconds(250)
+    while child.isRunning && DispatchTime.now() < deadline { usleep(5_000) }
+    if child.isRunning { _ = Darwin.kill(child.processIdentifier, SIGKILL) }
+    child.waitUntilExit()
+  }
+
   func stop() {
     try? owner?.fileHandleForWriting.close()
-    if let process, process.isRunning { process.terminate() }
+    if let process { Self.stopChild(process) }
     owner = nil
     process = nil
   }
