@@ -1,6 +1,8 @@
 import asyncio
+import base64
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +25,6 @@ def dictionary(tmp_path, monkeypatch):
         return ((folder / "CURRENT").read_text(),)
 
     monkeypatch.setattr(p, "ROOT", tmp_path)
-    monkeypatch.setattr(p, "OPT_IN", tmp_path / "enabled")
     monkeypatch.setattr(p, "HELPER", tmp_path / "reader")
     p.HELPER.touch()
     monkeypatch.setattr(p, "time", SimpleNamespace(monotonic=lambda: now[0]))
@@ -31,32 +32,52 @@ def dictionary(tmp_path, monkeypatch):
     return p.PhraseCache(), word, now, reads
 
 
-def test_hourly_refresh_and_switch(dictionary):
+def test_snapshot_refreshes_on_either_dictionary_change(dictionary):
     cache, word, now, reads = dictionary
-    assert cache.current() == () and not reads
-    p.OPT_IN.touch()
     assert cache.current() == ("初始",)
-    word.write_text("新常用语")
-    now[0] = 3599
-    assert cache.current() == ("初始",)
-    now[0] = 3600
-    assert cache.current() == ("新常用语",)
     now[0] = 7200
+    assert cache.current() == ("初始",)
+    assert len(reads) == 1
+    word.write_text("新常用语")
     assert cache.current() == ("新常用语",)
-    assert len(reads) == 2
-    p.OPT_IN.unlink()
-    assert cache.current() == ()
-    p.OPT_IN.touch()
+    learned = word.parent.parent / "usr.dat"
+    learned.write_bytes(b"first")
     assert cache.current() == ("新常用语",)
-    assert len(reads) == 3
+    learned.write_bytes(b"replacement")
+    assert cache.current() == ("新常用语",)
+    assert len(reads) == 4
+    learned.unlink()
+    cache.current()
+    assert len(reads) == 5
+
+
+def test_reader_uses_copy_only(tmp_path, monkeypatch):
+    folder = tmp_path / "engine_storage.leveldb"
+    folder.mkdir()
+    (folder / "CURRENT").write_bytes(b"phrase")
+    (tmp_path / "usr.dat").write_bytes(b"learned")
+    (tmp_path / "unrelated").touch()
+    snapshots = []
+
+    def run(args, cwd, **kwargs):
+        dest = Path(cwd) / "snapshot"
+        snapshots.append(dest)
+        assert (dest / "engine_storage.leveldb/CURRENT").read_bytes() == b"phrase"
+        assert (dest / "usr.dat").read_bytes() == b"learned"
+        assert not (dest / "unrelated").exists()
+        (dest / "usr.dat").write_bytes(b"changed")
+        return SimpleNamespace(stdout=b"[]")
+
+    monkeypatch.setattr(p.subprocess, "run", run)
+    assert p.read_snapshot(folder, p.stamp(folder)) == ()
+    assert (tmp_path / "usr.dat").read_bytes() == b"learned"
+    assert not snapshots[0].exists()
 
 
 @pytest.mark.parametrize("problem", ["removed", "accounts", "timeout", "link"])
 def test_refresh_failure_drops_stale_words(dictionary, monkeypatch, problem):
     cache, word, now, reads = dictionary
-    p.OPT_IN.touch()
     assert cache.current() == ("初始",)
-    now[0] += 3600
     if problem == "removed":
         word.unlink()
     elif problem == "accounts":
@@ -76,15 +97,19 @@ def test_refresh_failure_drops_stale_words(dictionary, monkeypatch, problem):
     assert cache.current() == () and len(reads) == n
 
 
-def test_short_phrases():
-    assert p.short_phrases(
-        [" 词条 ", "词条", "ABC++", "多\n行", "https://example.com", "a@b.c", "12345678", None, "x" * 30]
-    ) == ("词条", "ABC++")
-    assert len(p.short_phrases([str(i) for i in range(300)])) == 256
+def test_native_hints_keep_all_asr_entries_but_no_other_fields():
+    hints = [{"word": str(i), "class": "other", "id": 1} for i in range(300)]
+    hints[0]["frequency"] = 5
+    result = p.native_hints([*hints, None, {}, {"word": 1, "class": "other"}])
+    assert len(result) == 300
+    assert result[0] == {"word": "0", "class": "other", "frequency": 5}
+    assert result[-1] == {"word": "299", "class": "other"}
 
 
-@pytest.mark.parametrize("words", [(), ("测试词", "DeepSeek")])
-def test_session_sends_only_common_words(monkeypatch, words):
+@pytest.mark.parametrize(
+    "words", [(), ({"word": "测试词", "class": "other"}, {"word": "DeepSeek", "class": "other", "frequency": 2})]
+)
+def test_session_sends_native_context(monkeypatch, words):
     captured = []
     events = iter(["TaskStarted", "SessionStarted", "SessionFinished"])
 
@@ -119,8 +144,16 @@ def test_session_sends_only_common_words(monkeypatch, words):
     asyncio.run(run())
     assert captured[1][5] == b"StartSession"
     extra = json.loads(captured[1][6])["extra"]
+    assert "context_info" not in extra
     if words:
         assert extra["disable_user_words"] is False
-        assert json.loads(extra["context_info"]) == {"hotwords": {"common_words": list(words), "user_words": []}}
+        context = json.loads(base64.b64decode(extra["context"], validate=True))
+        assert context == {
+            "hotwords": list(words),
+            "chat": [],
+            "ime_info": {"inputType": "default"},
+            "trackingInfo": {},
+        }
     else:
-        assert "context_info" not in extra
+        assert "disable_user_words" not in extra
+        assert "context" not in extra

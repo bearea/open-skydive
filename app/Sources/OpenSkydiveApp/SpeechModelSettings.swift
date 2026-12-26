@@ -129,27 +129,6 @@ final class SpeechModels: ObservableObject {
 struct SpeechRecognitionSection: View {
     @ObservedObject var state: AppState
     @StateObject private var models = SpeechModels()
-    private static let phraseFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Local Skydive/Doubao/share-common-phrases")
-    @State private var sharePhrases = FileManager.default.fileExists(atPath: Self.phraseFile.path)
-    @State private var phraseError = false
-
-    private func setSharePhrases(_ enabled: Bool) {
-        let url = Self.phraseFile
-        do {
-            if enabled {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                       withIntermediateDirectories: true)
-                try Data().write(to: url, options: .atomic)
-            } else if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            sharePhrases = enabled
-            phraseError = false
-        } catch {
-            phraseError = true
-        }
-    }
 
     var body: some View {
         Section(header: FormHeader("Speech to text")) {
@@ -168,12 +147,6 @@ struct SpeechRecognitionSection: View {
                 }
             }
             Text(speechNote).font(T.callout).foregroundStyle(P.ink2)
-            if state.usesDoubao {
-                Toggle("使用豆包常用语作为热词", isOn: Binding(get: { sharePhrases }, set: setSharePhrases))
-                Text("开启后，随语音向豆包发送短常用语正文，不发送触发码。每小时检查更新，重启助手可立即刷新。")
-                    .font(T.callout).foregroundStyle(P.ink2)
-                if phraseError { Text("无法保存热词设置，请检查目录权限。").foregroundStyle(.red) }
-            }
             Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
                 state.voiceLanguage = code
                 state.brainSettingsChanged()
@@ -242,7 +215,7 @@ struct SpeechRecognitionSection: View {
             return "Uses the local Whisper server. Live mode stays off while speech is processed locally."
         }
         if state.usesDoubao {
-            return "本机桥接豆包输入法的在线识别服务。实时显示字幕，定稿后执行。连接失败时由本机千问转写。"
+            return "豆包输入法的在线识别服务会收到音频和原生热词（含个人学习词和常用语）。定稿后执行，连接失败时由本机千问转写。"
         }
         if !state.speechModel.isEmpty {
             return "Your voice stays on this Mac. Only the transcript is sent to your selected model. Live mode stays off."

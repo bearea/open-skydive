@@ -6,6 +6,7 @@ listening port, recorded audio files, IME process or external checkout needed.
 
 import array
 import asyncio
+import base64
 import ctypes as ct
 import ctypes.util
 import json
@@ -83,7 +84,7 @@ class Gateway:
         self.rate = cfg["cell_compress_rate"]
         self.lib = lib
 
-    def session(self, common_words=()):
+    def session(self, hotwords=()):
         payload = {
             "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": DECODE_RATE},
             "enable_punctuation": True,
@@ -100,14 +101,13 @@ class Gateway:
                 "input_mode": "tool",
             },
         }
-        if common_words:
-            # This is a hint, not a guarantee that the remote recognizer uses it.
+        if hotwords:
             payload["extra"]["disable_user_words"] = False
-            payload["extra"]["context_info"] = json.dumps(
-                {"hotwords": {"common_words": list(common_words), "user_words": []}},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+            # The IME's session context is base64-encoded UTF-8 JSON. The
+            # account-level vocabulary upload uses a different schema.
+            context = {"chat": [], "ime_info": {"inputType": "default"}, "hotwords": hotwords, "trackingInfo": {}}
+            data = json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode()
+            payload["extra"]["context"] = base64.b64encode(data).decode("ascii")
         return payload
 
 
@@ -132,7 +132,7 @@ class RecognitionError(RuntimeError):
 
 
 class Stream:
-    common_words = ()
+    hotwords = ()
     sent_words = 0
     rate = 24000
     width = 2
@@ -218,8 +218,9 @@ class Stream:
                 return corrected or final or last
 
     async def run(self):
-        self.common_words = await asyncio.to_thread(phrases.current)
         gateway.start()
+        # Overlap a possible snapshot refresh with the WebSocket handshake.
+        pending = asyncio.get_running_loop().run_in_executor(None, phrases.current)
         rid = str(uuid.uuid4())
         query = urlencode({"aid": "685343", "device_id": gateway.device})
         async with connect(
@@ -231,13 +232,17 @@ class Stream:
             close_timeout=0.2,
             additional_headers={"proto-version": "v2", "x-custom-keepalive": "true"},
         ) as ws:
-            for method, expected, payload in [
-                ("StartTask", "TaskStarted", None),
-                ("StartSession", "SessionStarted", gateway.session(self.common_words)),
-            ]:
+            for method, expected in (("StartTask", "TaskStarted"), ("StartSession", "SessionStarted")):
+                payload = None
+                if method == "StartSession":
+                    try:
+                        self.hotwords = await asyncio.wait_for(pending, 0.35)
+                    except TimeoutError:
+                        self.hotwords = ()
+                    payload = gateway.session(self.hotwords)
                 await ws.send(request(method, gateway.token, rid, payload))
                 if method == "StartSession":
-                    self.sent_words = len(self.common_words)
+                    self.sent_words = len(self.hotwords)
                 if (await asyncio.wait_for(receive(ws), 4)).get("event") != expected:
                     raise RuntimeError("Doubao initialization failed")
             sender = asyncio.create_task(self.send(ws, rid))

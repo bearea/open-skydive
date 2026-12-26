@@ -1,13 +1,11 @@
-// Read a disposable copy only. Do not open the active IME database or emit
-// account metadata, shortcut codes, identifiers, or other learned words.
+// Load only the disposable snapshot supplied by the Brain. Never open the live IME database.
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 
 @protocol PhraseReader
 - (void)launchEngine:(NSInteger)mode sysDictPath:(NSString *)sys userDictPath:(NSString *)user;
 - (void *)zhEngine;
-- (unsigned)getCommonPhraseTotalCount;
-- (NSArray *)managedCommonPhrasesFromOffset:(unsigned)start size:(unsigned)count;
+- (NSArray *)getASRUserWords;
 @end
 
 int main(void) {
@@ -25,18 +23,16 @@ int main(void) {
                      sysDictPath:[base stringByAppendingString:@"Resources/OimeEngineResources.bundle/"]
                     userDictPath:folder];
             if (![engine zhEngine]) return 4;
-            unsigned count = [engine getCommonPhraseTotalCount];
+            NSArray *candidates = [engine getASRUserWords];
+            if (![candidates isKindOfClass:NSArray.class]) return 5;
             NSMutableArray *words = [NSMutableArray array];
-            while (words.count < count) {
-                NSArray *items = [engine managedCommonPhrasesFromOffset:(unsigned)words.count size:64];
-                if (!items.count) return 5;
-                for (id item in items) {
-                    id word = [item valueForKey:@"content"];
-                    if (![word isKindOfClass:NSString.class]) return 6;
-                    [words addObject:word];
-                }
+            for (NSDictionary *entry in candidates) {
+                NSString *word = entry[@"word"], *kind = entry[@"class"];
+                if (![word isKindOfClass:NSString.class] || ![kind isKindOfClass:NSString.class]) continue;
+                NSMutableDictionary *hint = [@{@"word":word, @"class":kind} mutableCopy];
+                if ([entry[@"frequency"] isKindOfClass:NSNumber.class]) hint[@"frequency"] = entry[@"frequency"];
+                [words addObject:hint];
             }
-            if (words.count != count) return 7;
             NSData *json = [NSJSONSerialization dataWithJSONObject:words options:0 error:nil];
             if (!json || fwrite(json.bytes, 1, json.length, stdout) != json.length) return 8;
         } @catch (NSException *exception) {

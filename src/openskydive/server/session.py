@@ -538,20 +538,20 @@ class Session:
                         released = asyncio.get_running_loop().time()
                         text = await stream.finish()
                         wait_ms = round((asyncio.get_running_loop().time() - released) * 1000)
-                        log(f"ASR doubao common_words_sent={stream.sent_words} rate={stream.rate} width={stream.width} decode={doubao.DECODE_RATE} "
+                        log(f"ASR doubao hotwords_sent={stream.sent_words} rate={stream.rate} width={stream.width} decode={doubao.DECODE_RATE} "
                             f"second_pass={getattr(stream, 'second_pass', False)} "
                             f"final={getattr(stream, 'final_received', False)} wait_ms={wait_ms} "
                             f"pcm_ms={1000 * len(pcm) // (stream.rate * stream.width)} has_text={bool(text)}")
                     except Exception as exc:
                         code = exc.code if isinstance(exc, doubao.RecognitionError) else None
-                        log(f"ASR doubao common_words_sent={stream.sent_words} error={type(exc).__name__} "
+                        log(f"ASR doubao hotwords_sent={stream.sent_words} error={type(exc).__name__} "
                             f"code={code} fallback=qwen3-asr")
                         # Never resend audio or execute partial captions. Only this
                         # utterance falls back to the installed offline model.
                         from .speech_vocab import vocabulary
                         local = LocalTranscription(QWEN_ASR, self.cfg.stt_language)
                         local.hotwords = tuple(dict.fromkeys(
-                            (*stream.common_words[:64], *vocabulary(self.app_names))
+                            (*(item["word"] for item in stream.hotwords[:64]), *vocabulary(self.app_names))
                         ))
                         text = await local.transcribe(doubao.fallback_pcm16(pcm, stream.width), stream.rate)
                     else:
