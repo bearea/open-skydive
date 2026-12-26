@@ -92,16 +92,16 @@ import Testing
     #expect(g.change(control: false, alone: true, controlKey: true) == .none)
 }
 
-@MainActor @Test func controlReleaseKeepsHalfSecondOfAudio() async throws {
+@MainActor @Test func controlReleaseKeeps200MillisecondsOfAudio() async throws {
     let delay = ControlReleaseDelay()
     let start = ProcessInfo.processInfo.systemUptime
     var elapsed = [Double]()
     delay.schedule { elapsed.append(ProcessInfo.processInfo.systemUptime - start) }
     #expect(delay.isPending)
     #expect(elapsed.isEmpty)
-    try await Task.sleep(nanoseconds: 700_000_000)
+    try await Task.sleep(nanoseconds: 400_000_000)
     #expect(elapsed.count == 1)
-    #expect((elapsed.first ?? 0) >= 0.5)
+    #expect((elapsed.first ?? 0) >= 0.2)
     #expect(!delay.isPending)
 }
 
@@ -113,7 +113,7 @@ import Testing
     delay.cancel()
     #expect(!delay.isPending)
     delay.schedule { submissions.append(2) }
-    try await Task.sleep(nanoseconds: 700_000_000)
+    try await Task.sleep(nanoseconds: 400_000_000)
     #expect(submissions == [2])
 }
 

@@ -136,7 +136,7 @@ final class ControlReleaseDelay {
     func schedule(_ finish: @escaping () -> Void) {
         cancel()
         pending = Task { @MainActor [weak self] in
-            do { try await Task.sleep(nanoseconds: 500_000_000) }
+            do { try await Task.sleep(nanoseconds: 200_000_000) }
             catch { return }
             guard let self, !Task.isCancelled else { return }
             self.pending = nil
