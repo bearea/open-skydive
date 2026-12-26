@@ -94,7 +94,13 @@ class Planner:
 
 @lru_cache(maxsize=1)
 def planner():
-    return Planner()
+    # Both MLX libraries lazily import transformers. Concurrent first imports
+    # can expose a partially initialized AutoTokenizer to the speech worker.
+    # Only serialize cold initialization, never ordinary plan generation.
+    from ..audio.local_speech import _lock as speech_lock
+
+    with speech_lock:
+        return Planner()
 
 
 def prepare(text, names):
