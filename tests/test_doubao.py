@@ -200,3 +200,35 @@ def test_native_floats_reach_doubao_unchanged(monkeypatch, rate):
             assert b"".join(captured) == quiet + voice
 
     asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("first, retry, expected", [
+    ("最小化电视。", "最小化 Teams。", "最小化 Teams。"),
+    ("关闭电池", "关闭 Teams", "关闭 Teams"),
+    ("关闭电池", "退出 Teams", "关闭电池"),
+    ("关闭电池", "关闭未知应用", "关闭电池"),
+    ("最小化 Teams", None, "最小化 Teams"),
+    ("关闭浏览器的哔哩哔哩", None, "关闭浏览器的哔哩哔哩"),
+    ("关闭电视", None, "关闭电视"),
+])
+def test_window_command_recheck(monkeypatch, first, retry, expected):
+    calls = []
+
+    async def transcribe(self, pcm, rate):
+        calls.append((pcm, rate))
+        assert "teams" in self.hotwords
+        return retry
+
+    monkeypatch.setattr(LocalTranscription, "transcribe", transcribe)
+
+    async def run():
+        names = {"teams": "360Teams"}
+        if first == "关闭电视":
+            names["电视"] = "TV"
+        async with client(stt=doubao.SPEC, app_names=names) as (_, session):
+            session.capabilities.add("commands.only")
+            stream = object.__new__(doubao.Stream)
+            assert await session.check_spoken_app(first, stream, b"audio") == expected
+            assert calls == ([(b"audio", 24000)] if retry else [])
+
+    asyncio.run(run())

@@ -489,6 +489,31 @@ class Session:
             stt.hotwords = vocabulary(self.app_names, priority, partial)
         return stt
 
+    async def check_spoken_app(self, text, stream, pcm):
+        from .speech_vocab import unresolved_window_action
+
+        action = unresolved_window_action(text, self.app_names)
+        if not action or "commands.only" not in self.capabilities:
+            return text
+        try:
+            local = LocalTranscription(QWEN_ASR, self.cfg.stt_language)
+            # Product names only: a verb list can be echoed as a command.
+            priority = {self.state.get("frontmost_app"), *self.recent_installs}
+            if self.last_local_app:
+                priority.add(self.last_local_app[0])
+            aliases = [a for a in self.app_names if re.fullmatch("[a-z0-9]{2,12}", a)]
+            aliases.sort(key=lambda a: (self.app_names[a] not in priority,
+                                        a == self.app_names[a].lower(), len(a), a))
+            local.hotwords = tuple(aliases[:32])
+            await self.emit("live.transcript", role="user", text=text + " · 本机复核应用名", final=False)
+            retry = clean_transcript(await local.transcribe(doubao.fallback_pcm16(pcm, stream.width), stream.rate))
+            candidate = instant.app_action(retry, self.app_names)
+            if candidate and candidate.text.partition(" ")[0] == action:
+                return retry
+        except Exception as exc:
+            log(f"Local speech retry unavailable: {type(exc).__name__}")
+        return text
+
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
@@ -526,6 +551,8 @@ class Session:
                         local = LocalTranscription(QWEN_ASR, self.cfg.stt_language)
                         local.hotwords = vocabulary(self.app_names)
                         text = await local.transcribe(doubao.fallback_pcm16(pcm, stream.width), stream.rate)
+                    else:
+                        text = await self.check_spoken_app(text, stream, pcm)
             else:
                 text = await self.command_stt(partial).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):

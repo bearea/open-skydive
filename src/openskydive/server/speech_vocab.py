@@ -53,3 +53,16 @@ def vocabulary(names, priority=(), partial=""):
         if len(terms) == 72:
             break
     return tuple(terms.values())
+
+
+def unresolved_window_action(text, names):
+    """Only retry a short window command with a missing application target."""
+    from ..instant import app_action
+
+    if not names or app_action(text, names):
+        return None
+    compact = "".join(text.split()).rstrip("。.!！")
+    m = re.fullmatch(r"(?:请)?(?:帮我)?(最小化|关闭|关掉|收起|隐藏|恢复)([一-鿿A-Za-z0-9]{2,12})", compact)
+    if not m or re.search(r"网页|网站|浏览器|chrome|标签|页面|然后|并且|不要|取消|电脑|系统|站$", m[2], re.I):
+        return None
+    return _ACTIONS.get(m[1])
