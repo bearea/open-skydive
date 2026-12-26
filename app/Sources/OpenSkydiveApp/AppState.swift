@@ -1100,9 +1100,9 @@ final class AppState: ObservableObject {
             self.transcribing = self.heldBytes >= 4800
             if self.transcribing {
                 self.session?.endAudio()
-            } else if self.heldBytes > 0 {
+            } else {
                 self.session?.cancelAudio()
-                purple.notice = "录音太短，请再说一次"
+                purple.notice = self.heldBytes == 0 ? "麦克风没有返回音频，请检查输入设备" : "录音太短，请再说一次"
             }
             purple.update()
         }

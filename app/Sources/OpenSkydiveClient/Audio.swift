@@ -130,7 +130,7 @@ public final class MicrophonePermission: ObservableObject {
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
 /// prompt for permission); nothing starts it until the user holds the talk key.
 public final class MicStreamer {
-    let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     var converter: PCMConverter?
     var chunker = PCMChunker()
     public var onChunk: ((Data) -> Void)?
@@ -145,30 +145,51 @@ public final class MicStreamer {
 
     public func start() throws {
         guard !running else { return }
+        // The previous graph may retain a 48 kHz format after AirPods switch
+        // to their 24 kHz microphone. Start with a fresh input node per take.
+        let engine = AVAudioEngine()
         let input = engine.inputNode
         if var id = deviceID, let unit = input.audioUnit {
             // A device that vanished since Settings listed it: keep the default.
             _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                      &id, UInt32(MemoryLayout<UInt32>.size))
         }
-        let fmt = input.outputFormat(forBus: 0)
-        converter = PCMConverter(from: fmt)
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try engine.start()
+        let hardware = input.inputFormat(forBus: 0)
+        guard hardware.channelCount > 0, hardware.sampleRate > 0 else {
+            throw NSError(domain: "MicStreamer", code: 1)
+        }
+        converter = nil
+        chunker = PCMChunker()
+        // Leave tap format negotiation to Core Audio. A pre-read output
+        // format can go stale even between querying and installing the tap.
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in
+            self?.handle(buf)
+        }
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            engine.stop()
+            throw error
+        }
+        self.engine = engine
         running = true
     }
 
     public func stop() {
-        guard running else { return }
+        guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        self.engine = nil
         running = false
         if let tail = chunker.flush() { onChunk?(tail) }
     }
 
     /// Public so tests can feed generated buffers without a microphone.
     public func handle(_ buf: AVAudioPCMBuffer) {
-        if converter == nil { converter = PCMConverter(from: buf.format) }
+        if converter?.converter.inputFormat != buf.format {
+            converter = PCMConverter(from: buf.format)
+        }
         guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
         onLevel?(AudioLevel.level(samples))
         for c in chunker.push(samples) { onChunk?(c) }

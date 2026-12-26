@@ -494,6 +494,26 @@ import Testing
         #expect(AudioLevel.level(quiet) < AudioLevel.level(loud))
     }
 
+    @Test func micStreamerFollowsChangingInputRates() {
+        let mic = MicStreamer()
+        var count = 0
+        mic.onChunk = { data in
+            #expect(data.count == 1920)
+            count += 1
+        }
+        // A fresh resampler buffers a rate-dependent tail. Compare against
+        // independent converters, carrying sub-chunk samples across buffers.
+        var expectedSamples = 0
+        for rate in [48_000.0, 24_000.0, 48_000.0] {
+            let buffer = sine(220, rate: rate, seconds: 0.4, amp: 0.3)
+            let samples = PCMConverter(from: buffer.format)!.convert(buffer)
+            #expect(!samples.isEmpty)
+            expectedSamples += samples.count
+            mic.handle(buffer)
+            #expect(count == expectedSamples / 960)
+        }
+    }
+
     @Test func micStreamerHandlesGeneratedBuffersWithoutTheMic() {
         let mic = MicStreamer()
         var chunks = 0
