@@ -129,8 +129,11 @@ public final class MicrophonePermission: ObservableObject {
 
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
 /// prompt for permission); nothing starts it until the user holds the talk key.
-public final class MicStreamer {
-    private var engine: AVAudioEngine?
+public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    private let samples = DispatchQueue(label: "LocalSkydive.mic.samples")
+    private var capture: AVCaptureSession?
+    private var output: AVCaptureAudioDataOutput?
+    private var received = false
     var converter: PCMConverter?
     var chunker = PCMChunker()
     public var onChunk: ((Data) -> Void)?
@@ -139,50 +142,73 @@ public final class MicStreamer {
     /// Core Audio device to open; nil = the system default input.
     public var deviceID: UInt32?
 
-    public init() {}
+    public override init() { super.init() }
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
     public func start() throws {
         guard !running else { return }
-        // The previous graph may retain a 48 kHz format after AirPods switch
-        // to their 24 kHz microphone. Start with a fresh input node per take.
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        if var id = deviceID, let unit = input.audioUnit {
-            // A device that vanished since Settings listed it: keep the default.
-            _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                     &id, UInt32(MemoryLayout<UInt32>.size))
-        }
-        let hardware = input.inputFormat(forBus: 0)
-        guard hardware.channelCount > 0, hardware.sampleRate > 0 else {
-            throw NSError(domain: "MicStreamer", code: 1)
-        }
+        // Capture only the input device. AVAudioEngine also negotiates the
+        // default output, which can disappear as Bluetooth changes profiles.
+        let selected = deviceID.flatMap { CoreAudioInputs.string($0, kAudioDevicePropertyDeviceUID) }
+        guard let device = selected.flatMap({ AVCaptureDevice(uniqueID: $0) }) ?? AVCaptureDevice.default(for: .audio)
+        else { throw MicError.noDevice }
+        let input = try AVCaptureDeviceInput(device: device)
+        let capture = AVCaptureSession()
+        let output = AVCaptureAudioDataOutput()
+        guard capture.canAddInput(input) else { throw MicError.unavailable }
+        capture.addInput(input)
+        guard capture.canAddOutput(output) else { throw MicError.unavailable }
+        capture.addOutput(output)
         converter = nil
         chunker = PCMChunker()
-        // Leave tap format negotiation to Core Audio. A pre-read output
-        // format can go stale even between querying and installing the tap.
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in
-            self?.handle(buf)
+        received = false
+        output.setSampleBufferDelegate(self, queue: samples)
+        capture.startRunning()
+        guard capture.isRunning else {
+            output.setSampleBufferDelegate(nil, queue: nil)
+            throw MicError.unavailable
         }
-        do {
-            try engine.start()
-        } catch {
-            input.removeTap(onBus: 0)
-            engine.stop()
-            throw error
-        }
-        self.engine = engine
+        self.output = output
+        self.capture = capture
         running = true
     }
 
+    private enum MicError: Error { case noDevice, unavailable }
+
     public func stop() {
-        guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        self.engine = nil
+        guard let capture else { return }
+        output?.setSampleBufferDelegate(nil, queue: nil)
+        capture.stopRunning()
+        samples.sync {} // drain the last conversion before flushing the tail
+        self.output = nil
+        self.capture = nil
         running = false
         if let tail = chunker.flush() { onChunk?(tail) }
+        if !received { NSLog("Local Skydive: microphone stopped without PCM") }
+    }
+
+    public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                              from connection: AVCaptureConnection) {
+        guard let buffer = Self.pcm(sampleBuffer) else { return }
+        if !received {
+            received = true
+            NSLog("Local Skydive: microphone delivering PCM at %.0f Hz", buffer.format.sampleRate)
+        }
+        handle(buffer)
+    }
+
+    static func pcm(_ sample: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        guard sample.isValid, sample.dataReadiness == .ready, sample.numSamples > 0,
+              let description = sample.formatDescription,
+              description.mediaSubType == .linearPCM else { return nil }
+        let format = AVAudioFormat(cmAudioFormatDescription: description)
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sample.numSamples))
+        else { return nil }
+        pcm.frameLength = pcm.frameCapacity
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(sample.numSamples),
+                                                            into: pcm.mutableAudioBufferList) == noErr else { return nil }
+        return pcm
     }
 
     /// Public so tests can feed generated buffers without a microphone.

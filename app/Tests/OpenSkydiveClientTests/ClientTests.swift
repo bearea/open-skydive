@@ -494,6 +494,32 @@ import Testing
         #expect(AudioLevel.level(quiet) < AudioLevel.level(loud))
     }
 
+    @Test func micStreamerCopiesNativeCaptureSamples() throws {
+        for rate in [24_000.0, 48_000.0] {
+            let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+            let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+            source.frameLength = 1024
+            source.floatChannelData![0].initialize(repeating: 0.25, count: 1024)
+            var sample: CMSampleBuffer?
+            var time = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(rate)),
+                                          presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+            let status = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false,
+                makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription,
+                sampleCount: 1024, sampleTimingEntryCount: 1, sampleTimingArray: &time,
+                sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+            try #require(status == noErr)
+            let packet = try #require(sample)
+            let copied = CMSampleBufferSetDataBufferFromAudioBufferList(packet, blockBufferAllocator: nil,
+                blockBufferMemoryAllocator: nil, flags: 0, bufferList: source.audioBufferList)
+            try #require(copied == noErr)
+            try #require(CMSampleBufferSetDataReady(packet) == noErr)
+            let pcm = try #require(MicStreamer.pcm(packet))
+            #expect(pcm.frameLength == 1024)
+            #expect(pcm.format.sampleRate == rate)
+            #expect(pcm.floatChannelData?[0][512] == 0.25)
+        }
+    }
+
     @Test func micStreamerFollowsChangingInputRates() {
         let mic = MicStreamer()
         var count = 0
