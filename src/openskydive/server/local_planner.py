@@ -1,5 +1,6 @@
 """Text-only Qwen planner for bounded, local app previews."""
 import asyncio
+import os
 import re
 import unicodedata
 from functools import lru_cache
@@ -46,6 +47,8 @@ class Planner:
                                                   add_generation_prompt=generate, enable_thinking=False)
 
     def plan(self, masked, clauses):
+        if os.environ.get("OPENSKYDIVE_QWEN_PLANNING") == "joint":
+            return self.generate(masked, len(clauses))
         # Bind each explicitly ordered clause to its own target. Reuse the
         # fixed system prefix only, never the previous request's prediction.
         parts = []

@@ -84,3 +84,21 @@ def test_mode_change_discards_plan(monkeypatch):
         assert sink.preview_queue is None
 
     asyncio.run(run())
+
+
+def test_joint_and_segmented_planning(monkeypatch):
+    model = object.__new__(lp.Planner)
+    calls = []
+
+    def generate(text, count):
+        calls.append((text, count))
+        return {"打开甲": "开甲", "收起甲": "藏甲", "打开甲再收起乙": "开甲藏乙"}[text]
+
+    model.generate = generate
+    masked, _, clauses = lp.prepare("打开微信再收起计算器", NAMES)
+    monkeypatch.setenv("OPENSKYDIVE_QWEN_PLANNING", "joint")
+    assert model.plan(masked, clauses) == "开甲藏乙"
+    assert calls == [(masked, 2)]
+    monkeypatch.delenv("OPENSKYDIVE_QWEN_PLANNING")
+    assert model.plan(masked, clauses) == "开甲藏乙"
+    assert calls[1:] == [("打开甲", 1), ("收起甲", 1)]
