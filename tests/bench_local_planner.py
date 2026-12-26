@@ -69,8 +69,19 @@ def cases(catalog, previous):
 
 async def main():
     catalog = json.loads(Path(sys.argv[1]).read_text())
-    jobs = list(cases(catalog, map(json.loads, Path(sys.argv[2]).read_text().splitlines())))
-    random.Random(9).shuffle(jobs)
+    if "--replay" in sys.argv:
+        jobs = json.loads(Path(sys.argv[sys.argv.index("--replay") + 1]).read_text())
+    else:
+        jobs = list(cases(catalog, map(json.loads, Path(sys.argv[2]).read_text().splitlines())))
+        rng = random.Random(9)
+        if "--sample" in sys.argv:
+            quotas = {"known": 1200, "miss": 240, "negative": 720, "2": 560, "3": 210, "4": 70}
+            jobs = [job for group, n in quotas.items()
+                    for job in rng.sample([job for job in jobs if job[0] == group], n)]
+        rng.shuffle(jobs)
+    provider = "rapid-mlx:local" if "--legacy" in sys.argv else "local-commands:qwen3-0.6b"
+    # A simulated client acknowledges every line. No command goes to a Mac.
+    mode = "background" if "--background" in sys.argv else "dry-run"
     loop = asyncio.get_running_loop()
     start = time.perf_counter()
     await loop.run_in_executor(worker, router)
@@ -90,10 +101,11 @@ async def main():
     start, cpu = time.perf_counter(), time.process_time()
 
     async def run(batch):
-        for i in range(0, len(batch), 24):
-            async with client("dry-run", app_names=catalog, provider="rapid-mlx:local", decider="local") as (ws, s):
+        size = 1 if "--replay" in sys.argv else 24
+        for i in range(0, len(batch), size):
+            async with client(mode, app_names=catalog, provider=provider, decider="local") as (ws, s):
                 s.capabilities.update({"app.control", "commands.only", "calculator.ax"})
-                for group, text, expected in batch[i:i+24]:
+                for group, text, expected in batch[i:i+size]:
                     result = []
                     t = time.perf_counter()
                     await send(ws, "input.text.append", text=text)
@@ -103,7 +115,7 @@ async def main():
                             data = event["data"]
                             if event["type"] == "computer.commands":
                                 for cmd in data["cmds"]:
-                                    assert cmd["mode"] == "dry-run"
+                                    assert cmd["mode"] == mode
                                     if not cmd["line"].startswith("done "):
                                         result.append(cmd["line"])
                                     await ack(ws, cmd)
@@ -120,7 +132,8 @@ async def main():
     durations.sort()
     print("wall cpu rss active peak cache", time.perf_counter()-start, time.process_time()-cpu,
           resource.getrusage(0).ru_maxrss, mx.get_active_memory(), mx.get_peak_memory(), mx.get_cache_memory(),
-          "calls p50 p95", len(durations), durations[len(durations)//2], durations[int(len(durations)*.95)], file=sys.stderr)
+          "calls p50 p95", len(durations), durations[len(durations)//2] if durations else None,
+          durations[int(len(durations)*.95)] if durations else None, file=sys.stderr)
 
 
 if __name__ == "__main__":
