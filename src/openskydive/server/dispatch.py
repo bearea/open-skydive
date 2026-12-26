@@ -10,8 +10,9 @@ from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import Brain
 from ..clock import ActionTiming
-from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
-from ..safety.gate import SafetyGate
+from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, element_text, parse_line
+from ..safety.gate import SafetyGate, Verdict
+from .deletion import destructive
 
 
 def target(cmd, frame):
@@ -94,6 +95,15 @@ class WireGate(SafetyGate):
         )
 
         self.held = session.held
+
+    async def assess(self, cmd, frame=None, context="", under=""):
+        if "commands.only" in getattr(self.s, "capabilities", ()) or getattr(self.s.cfg, "provider", "").startswith("rapid-mlx:"):
+            keys = {k.removeprefix("right") for k in cmd.args.get("keys", [])}
+            if cmd.verb == "press" and "cmd" in keys and keys & {"delete", "forwarddelete"}:
+                return Verdict("deny", "已拦截删除快捷键")
+            if destructive(element_text(cmd) or under or ""):
+                return Verdict("deny", "已拦截删除操作")
+        return await super().assess(cmd, frame, context, under)
 
     async def ask(self, cmd, verdict):
         s = self.s

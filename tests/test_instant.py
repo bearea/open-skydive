@@ -626,7 +626,7 @@ def test_commands_only_never_builds_a_planner(monkeypatch):
             await ack(ws, cmd)
             await until(ws, "task.updated", state="done")
             await send(ws, "input.text.append", text="看看当前屏幕有什么")
-            assert "VL" in (await asyncio.wait_for(until(ws, "say"), 2))["text"]
+            assert (await asyncio.wait_for(until(ws, "say"), 2))["text"] == "没听清，请再说一次"
 
     asyncio.run(run())
     assert not offline.calls

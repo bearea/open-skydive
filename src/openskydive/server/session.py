@@ -156,6 +156,13 @@ def failure_message(result) -> str:
 MAX_TALK_S = 120
 
 
+class UnclearCommand(instant.InstantError):
+    """No executable local intent. Ask again without suggesting a model switch."""
+
+
+RETRY_COMMAND = "没听清，请再说一次"
+
+
 class Session:
     def __init__(self, cfg, ws=None):
         self.ws = ws
@@ -805,6 +812,12 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
+        if "commands.only" in self.capabilities or self.cfg.provider.startswith("rapid-mlx:"):
+            from .deletion import destructive
+
+            if destructive(text):
+                notice = instant.Intent("notice", text="已拦截删除操作")
+                return self.start_instant(text, notice, mode, decider, user=user)
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
@@ -820,12 +833,16 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
-        if (user and key is None and provider is None and (mode or self.mode) == "dry-run"
+        if (user and key is None and provider is None and (mode or self.mode) in ("dry-run", "background")
                 and "commands.only" in self.capabilities and "app.control" in self.capabilities
                 and self.app_names and self.cfg.provider.startswith("rapid-mlx:") and not self.target_app):
-            return self.start_instant(text, instant.Intent("semantic_preview"), mode, decider, user=user)
+            from .intent_router import view_target
+
+            if target := view_target(text, self.app_names):
+                return self.start_instant(text, instant.Intent("open", text=target), mode, decider, user=user)
+            return self.start_instant(text, instant.Intent("semantic_preview", text=mode or self.mode), mode, decider, user=user)
         if "commands.only" in self.capabilities:
-            notice = instant.Intent("notice", text="该任务需要本地 VL，请在菜单栏开启。")
+            notice = instant.Intent("notice", text=RETRY_COMMAND)
             return self.start_instant(text, notice, mode, decider, user=user)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -956,7 +973,7 @@ class Session:
 
         prepared = prepare(t.title, self.app_names)
         if not prepared:
-            raise instant.InstantError("未匹配到明确的应用操作，请补充指令")
+            raise UnclearCommand(RETRY_COMMAND)
         b = self.brain(decider="local", model=NoModel())
         provider = LocalProvider(prepared, b.executor)
         b.provider = provider
@@ -973,7 +990,7 @@ class Session:
         if result.status == "error":
             raise instant.InstantError("本地 Qwen 规划失败，请检查模型和运行环境")
         if not provider.lines:
-            raise instant.InstantError("无法确定完整的操作计划，请补充指令")
+            raise UnclearCommand(RETRY_COMMAND)
         if (result.status != "done" or b.executor.preview_queue
                 or any(m.extra.get("error") or m.extra.get("verdict") == "deny" for m in b.timings)):
             raise instant.InstantError("未能完成全部预览步骤")
@@ -989,22 +1006,33 @@ class Session:
         """All routes, including optional BGE previews, go through the same
         safety gate, mode checks and client acknowledgements. No VL call."""
         try:
+            if intent.kind == "notice":
+                raise UnclearCommand(intent.text)
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: OpenSkydive needs Screen Recording to act.")
                 if intent.kind == "semantic_preview":
-                    from .intent_router import preview, worker
+                    from .intent_router import background, preview, worker
 
-                    intent = await asyncio.get_running_loop().run_in_executor(worker, preview, t.title, self.app_names)
-                    if self.mode != "dry-run":
-                        raise instant.InstantError("预览模式已更改，已取消")
+                    requested = intent.text
+                    resolve = background if requested == "background" else preview
+                    try:
+                        intent = await asyncio.get_running_loop().run_in_executor(
+                            worker, resolve, t.title, self.app_names)
+                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                        log(f"local intent unavailable: {type(exc).__name__}")
+                        raise UnclearCommand(RETRY_COMMAND) from exc
+                    if self.mode != requested:
+                        raise instant.InstantError("操作模式已更改，已取消")
                     if not intent:
+                        if requested != "dry-run":
+                            raise UnclearCommand(RETRY_COMMAND)
                         await self.local_plan(t)
                         return await self.finish_preview(t)
-                    self.tasks.note(f"本地网站预览 · {intent.text}" if intent.kind == "website"
-                                    else f"{intent.source or 'BGE'} 预览 · {intent.kind} {intent.text}", t.id)
+                    source = "本地网站" if intent.kind == "website" else "BGE" if requested == "dry-run" else "本地意图"
+                    self.tasks.note(f"{source} · {intent.kind} {intent.text}", t.id)
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
                 b.executor.calculator = intent.kind == "calculate"
@@ -1035,6 +1063,10 @@ class Session:
                 answer = instant.calculation_answer(intent.text)
                 self.tasks.note(answer, t.id)
                 await self.emit("say", text=answer)
+        except UnclearCommand as exc:
+            self.stopped.add(t.id)
+            self.tasks.note(str(exc), t.id)
+            await self.emit("say", text=str(exc))
         except instant.InstantError as exc:
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)
