@@ -273,7 +273,7 @@ def split_media_launch(text, names):
 
 def playback(text, names):
     command = instant.app_action(text, names)
-    if command and command.text.partition(" ")[0] in {"play", "pause", "next_track", "previous_track"}:
+    if command and command.text.partition(" ")[0] in {"play", "pause", "next_track", "previous_track", "volume"}:
         return command
     return None
 
@@ -372,7 +372,8 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
             if steps and steps[-1].kind in ("open", "app"):
                 prior = steps[-1]
                 target = prior.text if prior.kind == "open" else prior.text.partition(" ")[2]
-                names = {**names, "它": target}
+                if target in names.values():
+                    names = {**names, "它": target}
             if target := instant.installed_app(part, names):
                 intent = instant.Intent("open", text=target)
             else:

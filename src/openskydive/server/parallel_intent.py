@@ -48,8 +48,11 @@ def rank(clauses, targets):
                 for i, clause in enumerate(clauses)]
 
 
-def direct(text, names, calculator, platform, last_scroll, now):
+def direct(text, names, calculator, platform, last_scroll, now, recent_volume=False):
     match = instant.app_action(text, names)
+    if not match and recent_volume:
+        if level := instant.output_level(text.strip().rstrip("。！!"), followup=True):
+            match = instant.Intent("app", text=f"volume {level}")
     if not match and calculator:
         match = instant.calculator(text)
     if not match:
@@ -72,11 +75,11 @@ def predict(masked, clauses):
     return lp.planner().plan(masked, clauses)
 
 
-def resolve(text, names, calculator=False, previous=None, *, platform="macos", last_scroll=None, now=0):
+def resolve(text, names, calculator=False, previous=None, *, platform="macos", last_scroll=None, now=0, recent_volume=False):
     text = lp.split_media_launch(text, names)
     masked, targets, clauses = inputs(text, names)
     bge = _embeddings.submit(timed, rank, clauses, targets)
-    brain = _rules.submit(timed, direct, text, names, calculator, platform, last_scroll, now)
+    brain = _rules.submit(timed, direct, text, names, calculator, platform, last_scroll, now, recent_volume)
     prediction, qt = timed(predict, masked, clauses)
     guesses, bt = bge.result()
     exact, rt = brain.result()

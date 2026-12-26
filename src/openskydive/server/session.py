@@ -244,6 +244,7 @@ class Session:
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_local_app = None
+        self.last_volume = None
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
@@ -1048,6 +1049,8 @@ class Session:
         "no_app_window": "没有找到可操作的窗口",
         "minimize_unconfirmed": "未能确认窗口已最小化",
         "hide_unconfirmed": "未能确认应用已隐藏",
+        "volume_unavailable": "当前输出设备不支持系统音量控制",
+        "volume_unconfirmed": "未能确认音量变化，请检查输出设备",
         "playback_state_unknown": "无法确认播放器状态，请检查播放控件",
         "close_unconfirmed": "未能确认窗口已关闭，请检查应用提示",
         "window_unsupported": "该窗口不支持此操作，请检查辅助功能权限",
@@ -1145,8 +1148,12 @@ class Session:
                     if self.cfg.provider.startswith("local-commands:"):
                         from functools import partial
                         from .parallel_intent import resolve as parallel_resolve
+                        now = self.clock.now()
+                        recent = (self.last_volume is not None and self.last_volume[0] == requested
+                                  and now - self.last_volume[1] <= instant.REPEAT_WINDOW_S)
+                        self.last_volume = None
                         resolve = partial(parallel_resolve, platform=self.platform, last_scroll=self.last_scroll,
-                                          now=self.clock.now())
+                                          now=now, recent_volume=recent)
                         await self.report_stage(t, "Brain 识别中 · BGE · Qwen3-0.6B")
                     previous = None
                     if self.last_local_app:
@@ -1186,7 +1193,7 @@ class Session:
                               }.get(step.kind, "执行指令")
                     prefix = "模拟" if requested == "dry-run" else "执行"
                     if step.kind == "app":
-                        action = {"pause": "暂停音乐", "play": "播放音乐", "next_track": "切换下一首",
+                        action = {"volume": "调节系统音量", "pause": "暂停音乐", "play": "播放音乐", "next_track": "切换下一首",
                                   "previous_track": "切换上一首"}.get(step.text.partition(" ")[0], action)
                     stage = f"{prefix} {index}/{len(steps)} · {action}"
                     if requested != "dry-run" and len(steps) == 1 and step.kind == "app":
@@ -1216,6 +1223,7 @@ class Session:
                     if "commands.only" in self.capabilities:
                         target = step.text if step.kind == "open" else (
                             step.text.partition(" ")[2] if step.kind == "app" and not step.text.startswith("quit ") else None)
+                        self.last_volume = (requested, self.clock.now()) if step.kind == "app" and step.text.startswith("volume ") else None
                         self.last_local_app = (target, requested, self.clock.now()) if target in self.app_names.values() else None
                     if index < len(steps):
                         await self.publish_tasks()

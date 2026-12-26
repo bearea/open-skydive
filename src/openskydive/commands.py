@@ -393,7 +393,8 @@ def parse_line(
         if verb == "point" and not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "app" and not (text.isprintable() and "/" not in text and re.fullmatch(
-            r"(?:close|quit|hide|minimize|restore|activate|pause|play|next_track|previous_track|close_tab) .{1,200}", text
+            r"(?:close|quit|hide|minimize|restore|activate|pause|play|next_track|previous_track|close_tab) .{1,200}"
+            r"|volume (?:mute|unmute|get|0|[+-]?(?:[1-9][0-9]?|100))", text
         )):
             return bad("invalid app action")
         if verb in {"open", "close"} and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):

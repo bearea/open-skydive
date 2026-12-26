@@ -30,6 +30,7 @@ from dataclasses import dataclass
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
+from .volume import output_level
 from .commands import MAX_TYPE_CHARS, quote
 
 REPEAT_WINDOW_S = 15.0
@@ -217,6 +218,8 @@ def app_action(text: str, names: dict[str, str]) -> Intent | None:
         return None
     s = unicodedata.normalize("NFKC", text).lower().strip().rstrip("。.! ")
     compact = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", "".join(s.split()))
+    if level := output_level(compact):
+        return Intent("app", text=f"volume {level}")
     if media := _media_action(compact, names):
         return media
     if m := re.fullmatch(rf"({_ACTION})(?:一下)?(.+)", compact):
