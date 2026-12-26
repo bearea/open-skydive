@@ -433,7 +433,13 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
     let d=UserDefaults.standard
-    d.register(defaults:["provider":"Local","model":"qwen2.5vl:7b","speechModel":"whisper:small","voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
+    d.register(defaults:["provider":"Local","model":"qwen2.5vl:7b","speechModel":LocalSpeechModel.defaultID,"voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
+    if !d.bool(forKey: "qwenASRMigrated") {
+        if d.string(forKey: "speechModel") == "whisper:small" {
+            d.set(LocalSpeechModel.defaultID, forKey: "speechModel")
+        }
+        d.set(true, forKey: "qwenASRMigrated")
+    }
     if !d.bool(forKey:"purpleSetup") {
         var c=CompanionSettings.load(from:d)
         c.talk=Shortcut(keyCode:49,modifiers:[.option])

@@ -19,7 +19,7 @@ cat >"$app/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>3</string>
 <key>CFBundleShortVersionString</key><string>1.1</string>
 <key>LSUIElement</key><false/>
-<key>NSMicrophoneUsageDescription</key><string>听取你的语音操作指令，默认用本机 Whisper 识别。</string>
+<key>NSMicrophoneUsageDescription</key><string>听取你的语音操作指令，默认用本机 Qwen3-ASR 识别。</string>
 </dict></plist>
 PLIST
 swift build --package-path app -c release --product OpenSkydiveApp
@@ -41,6 +41,7 @@ cp -cR src/openskydive "$site/"
 find "$runtime" -name __pycache__ -type d -prune -exec rm -rf {} +
 export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1
 "$runtime/.venv/bin/python" -IB -m openskydive.cli serve --help >/dev/null
+"$runtime/.venv/bin/python" -IB -c 'from mlx_audio.stt import load'
 "$runtime/.vision/bin/python" -c 'import mlx_vlm'
 keychains() { security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//'; }
 # Set the search list to the paths on stdin, each one argument (never eval).

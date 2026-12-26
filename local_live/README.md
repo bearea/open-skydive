@@ -24,12 +24,15 @@ The stage path is recorded in .scratch/native-stage.
 ## Local models
 
 Place the complete MLX model directory Qwen2.5-VL-7B-Instruct-4bit and
-the native Whisper Small directory whisper-small-quantized under
+the MLX Qwen3-ASR-0.6B-8bit directory qwen3-asr-0.6b-8bit under
 `~/Library/Application Support/OpenSkydive/models/`. Weights are not included.
 Select Fully local and keep qwen2.5vl:7b in setup. In this bundle that specific
 selection uses the existing MLX weights through the native rapid-mlx provider.
 Other local model names use the native Ollama provider.
-Choose On this Mac for transcription. Leave cloud Live mode off.
+Choose On this Mac for transcription. Select Qwen3-ASR 0.6B and Chinese in Voice.
+The local Brain loads the speech model directly. To install the pinned speech weights
+when no local copy exists, run `.venv/bin/python -m openskydive.cli speech-model install qwen3-asr:0.6b`.
+Leave cloud Live mode off.
 
 The MLX child binds to loopback with a per-launch token. Brain starts through the
 native disclosure flow. Approve screen recording, microphone and accessibility
