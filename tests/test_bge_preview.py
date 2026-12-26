@@ -110,9 +110,9 @@ def test_background_requires_explicit_matching_action(monkeypatch):
     names = {"微信": "WeChat"}
     monkeypatch.setattr(intent_router, "preview", lambda *args: None)
     monkeypatch.setattr(local_planner, "planner", lambda: SimpleNamespace(plan=lambda *_: "藏甲"))
-    assert intent_router.background("暂时隐藏一下微信吧", names).text == "hide WeChat"
+    assert local_planner.resolve("暂时隐藏一下微信吧", names)[1][0].text == "hide WeChat"
     for text in ["退出微信", "最小化微信", "看看微信", "微信卡住了", "先收起微信再打开微信"]:
-        assert intent_router.background(text, names) is None
+        assert local_planner.resolve(text, names) is None
 
 
 def test_view_requests_use_current_catalog_and_require_a_single_target():

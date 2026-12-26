@@ -163,50 +163,11 @@ def preview(text, names):
     return None
 
 
-def background(text, names):
-    """Only act on one grounded, reversible operation. No free-form commands."""
-    from .local_planner import ACTIONS, planner, prepare
-
-    intent = preview(text, names)
-    if intent and intent.kind == "website":
-        return intent
-    prepared = prepare(text, names)
-    if not prepared:
-        return None
-    masked, targets, clauses = prepared
-    if len(targets) != 1 or re.search("退出|关闭|关掉|关上|关一下|关了|看看|查看|读取|读一下|查一下", masked):
-        return None
-    if intent:
-        action = "open" if intent.kind == "open" else intent.text.split(" ", 1)[0]
-    else:
-        plan = planner().plan(masked, clauses)
-        if len(plan) != 2 or plan[1] != "甲":
-            return None
-        action = ACTIONS.get(plan[0])
-    # A model prediction alone cannot authorize an operation. Require an
-    # explicit action cue, and reject conflicting cues rather than guessing.
-    cues = {
-        "open": "打开|启动|运行|开个|开一下|开起来",
-        "activate": "切到|切换|转到|切回|前台|调出|最前|回到|焦点",
-        "hide": "收起|隐藏|藏起|藏一下|后台|放一边",
-        "restore": "恢复|还原|重新显示|取消隐藏",
-        "minimize": "最小化|程序坞|dock|缩到最小",
-    }
-    evidence = masked.replace("取消隐藏", "恢复")
-    matches = [label for label, cue in cues.items() if re.search(cue, evidence)]
-    if matches != [action]:
-        return None
-    target = targets[0]
-    if action == "open":
-        return Intent("open", text=target)
-    return Intent("app", text=f"{action} {target}")
-
-
 def view_target(text, names):
     """Resolve a viewing request to an app only, never a claim about its contents."""
     s = "".join(unicodedata.normalize("NFKC", text).lower().split()).strip("。.!?")
     prefix = re.match(
-        r"(?:请)?(?:帮我|给我|我想|让我)?(?:去)?(?:看一看|看看|查看|看下|看|查一下|检查|打开|调出|进入|读一下)"
+        r"(?:请)?(?:帮我|给我|我想|让我)?(?:去)?(?:看一看|看看|查看|看下|看|查一下|检查|打开|开|调出|进入|读一下)"
         r"(?:一下)?(?:我的)?", s
     )
     if prefix:

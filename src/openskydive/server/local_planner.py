@@ -1,11 +1,10 @@
-"""Text-only Qwen planner for bounded, local app previews."""
-import asyncio
+"""Text-only Qwen planner for bounded, local app commands."""
 import os
 import re
 import unicodedata
 from functools import lru_cache
 
-from ..commands import quote
+from .. import instant
 from .bge import MODEL as BGE_MODEL
 
 MODEL = BGE_MODEL.parent / "Qwen3-0.6B-4bit"
@@ -54,6 +53,11 @@ class Planner:
         parts = []
         for slot, clause in zip(SLOTS, clauses):
             text = re.sub(r"^(?:请|帮我)?先", "", clause.replace(slot, "甲"))
+            # Normalize overlapping verbs (e.g. "取消隐藏" means restore).
+            text = re.sub(r"^(?:请)?运行(?=甲)", "启动", text)
+            text = re.sub(r"^回到(?=甲)", "切到", text)
+            text = re.sub(r"取消隐藏|还原", "恢复", text)
+            text = re.sub(r"^(?:开|看|看看|看一下)甲$", "打开甲", text)
             result = self.generate(text, 1)
             if not result:
                 return ""
@@ -109,6 +113,7 @@ def prepare(text, names):
     if not names or len(text) > 100 or len(text.splitlines()) != 1:
         return None
     s = ''.join(unicodedata.normalize("NFKC", text).lower().split()).strip("。.! ")
+    s = re.sub(r"^(?:能不能|可不可以|可以|能)(?:帮我)?(.+?)吗?[?]?$", r"\1", s)
     matches = list(pattern(tuple(names)).finditer(s))
     if not 1 <= len(matches) <= len(SLOTS):
         return None
@@ -121,7 +126,7 @@ def prepare(text, names):
         start = m.end()
     pieces.append(s[start:])
     rest = ''.join(pieces)
-    if re.search(r"[甲乙丙丁<>]|[a-z0-9]|文档|截图|输入|写|天气|访问|点击|运行中|仍然|还在|重装|一会儿", rest.replace("dock", "")):
+    if re.search(r"[甲乙丙丁<>]|[a-z0-9]|[。！!]|聊天|定位|发一|转账|支付|文档|截图|输入|写|天气|访问|点击|运行中|仍然|还在|重装|一会儿", rest.replace("dock", "")):
         return None
     masked = ''.join(part + SLOTS[i] for i, part in enumerate(pieces[:-1])) + pieces[-1]
     # One explicitly named app per operation. Never truncate a compound request.
@@ -136,40 +141,112 @@ def prepare(text, names):
     return masked, targets, clauses
 
 
-class LocalProvider:
-    """Native Brain stream adapter. Only the anonymized request reaches MLX."""
-    name = "local-qwen3-planner"
+# A cue authorizes a class of actions, never an app name, URL or keystroke.
+# Resolve overlapping cues before asking the model to disambiguate.
+CUES = {
+    "open": r"打开|启动|运行|想用|开个|开一下|开起来|开出来|开启|开下|拉起|(?:开|看看?|看一下)[甲乙丙丁]$",
+    "activate": r"切|转到|前台|调出|最前|回到|焦点|叫到|带我去|置前|调到|激活|唤起|回去|前面|调回来",
+    "hide": r"收起|隐藏|藏|后台|一边|躲|暂时消失|收一下|收下|搁|消失|收了",
+    "restore": r"恢复|还原|显示|可见|拉回来|拉回|取消隐藏",
+    "minimize": r"最小|程序坞|dock|缩到|缩至|任务栏|坞里",
+    "close": r"关掉|关上|关闭|关一下|关下|关了",
+    "quit": r"退出",
+}
 
-    def __init__(self, prepared, sink):
-        self.prepared = prepared
-        self.sink = sink
-        self.lines = []
 
-    async def stream(self, messages, *, images, max_tokens):
-        from .intent_router import worker
+def allowed(clause):
+    evidence = clause.replace("取消隐藏", "恢复").replace("退出运行", "退出")
+    if re.search(r"从最小化状态出来|隐藏的.+回来|从程序坞.+回来", evidence):
+        evidence = re.sub("最小化|隐藏|程序坞", "恢复", evidence)
+    evidence = evidence.replace("正在运行的", "")
+    labels = {k for k, v in CUES.items() if re.search(v, evidence)}
+    if "restore" in labels and re.search("从|被隐藏|隐藏起来的", clause):
+        labels -= {"minimize", "hide"}
+    return labels.pop() if len(labels) == 1 else None
 
-        masked, targets, clauses = self.prepared
-        count = len(targets)
-        if self.sink.s.mode != "dry-run" or max_tokens < 2 * count:
-            return
-        plan = await asyncio.get_running_loop().run_in_executor(
-            worker, lambda: planner().plan(masked, clauses))
-        if not plan or len(plan) != count * 2 or plan[1::2] != SLOTS[:count]:
-            return
-        lines = []
-        for action, target, clause in zip(plan[::2], targets, clauses):
-            if action not in ACTIONS or ('退出' in clause) != (action == '退'):
-                return
-            if (action == '关') != bool(re.search(r"关掉|关上|关闭|关了|关一下", clause)):
-                return
-            if action == "藏" and re.search("取消隐藏|程序坞|dock|焦点", clause):
-                return
-            if action == '退' and re.search("关|藏|最小化|切换|打开", clause):
-                return
-            lines.append("open " + quote(target) if action == "开"
-                         else "app " + quote(ACTIONS[action] + " " + target))
-        if self.sink.s.mode != "dry-run":
-            return
-        self.lines = lines
-        self.sink.preview_queue = lines.copy()
-        yield "\n".join(lines) + '\ndone "本地操作预览"\n'
+
+def app_steps(prepared):
+    masked, targets, clauses = prepared
+    cues = [allowed(c) for c in clauses]
+    if not all(cues):
+        return None
+    prediction = planner().plan(masked, clauses)
+    if len(prediction) != 2 * len(targets) or prediction[1::2] != SLOTS[:len(targets)]:
+        return None
+    steps = []
+    for symbol, target, cue, clause in zip(prediction[::2], targets, cues, clauses):
+        action = ACTIONS.get(symbol)
+        if not action or action != cue:
+            # Never let a mismatched prediction close or quit an application.
+            if len(targets) == 1 or action in (None, "close", "quit") or cue in ("close", "quit"):
+                return None
+            from .intent_router import router
+
+            guess = router().rank(re.sub("[甲乙丙丁]", "应用", clause), target)
+            if not guess.confident or guess.action != cue:
+                return None
+            action = guess.action
+        steps.append(instant.Intent("open", text=target) if action == "open"
+                     else instant.Intent("app", text=f"{action} {target}"))
+    return steps
+
+
+def resolve(text, names, calculator=False, previous=None):
+    """Return a complete, ordered list of typed tools or nothing. Runs on the MLX worker."""
+    from .intent_router import preview, website
+
+    if not names or len(text) > 160 or len(text.splitlines()) != 1:
+        return None
+    parts = re.split(r"[，,;；]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[，,;；]?|[，,;；]", text)
+    if len(parts) > len(SLOTS) or any(not part.strip() for part in parts):
+        return None
+    if previous in names.values():
+        names = {**names, "刚才那个": previous, "刚才的应用": previous, "它": previous}
+    elif re.search(r"刚才那个|刚才的应用|它", parts[0]):
+        return None
+    if len(parts) == 1 or re.match(r"^(?:打开)?(?:谷歌浏览器|浏览器|chrome)[，,]", text, re.I):
+        fast = preview(text, names)
+        if fast and fast.kind == "website":
+            return "本地网站", [fast]
+    else:
+        fast = None
+    if "它" in text and len(parts) > 1:
+        names = {k: v for k, v in names.items() if k != "它"}
+    prepared = prepare(text, names)
+    if prepared and len(prepared[1]) == len(parts):
+        if fast and len(prepared[1]) == 1:
+            action = "open" if fast.kind == "open" else fast.text.partition(" ")[0]
+            if action == allowed(prepared[0]):
+                return "BGE", [fast]
+        steps = app_steps(prepared)
+        return ("Qwen3-0.6B Planner", steps) if steps else None
+    if len(parts) == 1:
+        return None
+    # Mixed plans use existing parsers for arguments. No free-form model output
+    # can become a URL, arithmetic expression, app identifier or key sequence.
+    steps = []
+    modeled = False
+    for part in parts:
+        part = re.sub(r"^(?:请|帮我)?先", "", part.strip())
+        intent = instant.calculator(part) if calculator else None
+        if not intent and re.search("浏览器|chrome|网站|官网|访问|管理后台", part, re.I):
+            if not instant.installed_app(part, names):
+                intent = website(part)
+        if not intent:
+            if steps and steps[-1].kind in ("open", "app"):
+                prior = steps[-1]
+                target = prior.text if prior.kind == "open" else prior.text.partition(" ")[2]
+                names = {**names, "它": target}
+            candidate = prepare(part, names)
+            if candidate and len(candidate[1]) == 1:
+                result = app_steps(candidate)
+                if not result:
+                    return None
+                intent = result[0]
+                modeled = True
+            else:
+                intent = instant.app_action(part, names)
+        if not intent:
+            return None
+        steps.append(intent)
+    return ("Qwen3-0.6B Planner" if modeled else "本地工具", steps)

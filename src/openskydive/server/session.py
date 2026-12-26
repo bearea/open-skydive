@@ -240,6 +240,7 @@ class Session:
         self.memory = ""
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.displays = {}  # display id -> session.create display info (origin, size in points)
+        self.last_local_app = None
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
@@ -347,8 +348,8 @@ class Session:
         # Only names, never paths. Do not copy the inventory into planner prompts or memory.
         names = data.get("app_names")
         self.update_catalog(names)
-        if (self.mode == "dry-run" and "commands.only" in self.capabilities
-                and "app.control" in self.capabilities and self.cfg.provider.startswith("rapid-mlx:")):
+        if (self.mode in ("dry-run", "background") and "commands.only" in self.capabilities
+                and "app.control" in self.capabilities and self.cfg.provider.startswith(("rapid-mlx:", "local-commands:"))):
             from .intent_router import warmup, worker
 
             worker.submit(warmup)
@@ -747,7 +748,7 @@ class Session:
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
-        if planning and self.cfg.provider.startswith("rapid-mlx:") and resolve_platform(self.platform) == "macos":
+        if planning and self.cfg.provider.startswith(("rapid-mlx:", "local-commands:")) and resolve_platform(self.platform) == "macos":
             b.hints.append(
                 "仅在明确要求浏览网页时默认选 Google Chrome。算术用 Calculator，禁止为无关任务打开浏览器。"
                 "macOS 应用名称对照：谷歌浏览器 = Google Chrome，苹果浏览器 = Safari，微信 = WeChat，"
@@ -812,9 +813,12 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
-        if "commands.only" in self.capabilities or self.cfg.provider.startswith("rapid-mlx:"):
-            from .deletion import destructive
+        if "commands.only" in self.capabilities or self.cfg.provider.startswith(("rapid-mlx:", "local-commands:")):
+            from .deletion import destructive, system_power
 
+            if system_power(text):
+                notice = instant.Intent("notice", text="已禁止关机或重启电脑")
+                return self.start_instant(text, notice, mode, decider, user=user)
             if destructive(text):
                 notice = instant.Intent("notice", text="已拦截删除操作")
                 return self.start_instant(text, notice, mode, decider, user=user)
@@ -835,13 +839,13 @@ class Session:
                 return self.start_instant(text, intent, mode, decider, user=user)
         if (user and key is None and provider is None and (mode or self.mode) in ("dry-run", "background")
                 and "commands.only" in self.capabilities and "app.control" in self.capabilities
-                and self.app_names and self.cfg.provider.startswith("rapid-mlx:") and not self.target_app):
+                and self.app_names and self.cfg.provider.startswith(("rapid-mlx:", "local-commands:")) and not self.target_app):
             from .intent_router import view_target
 
             if target := view_target(text, self.app_names):
                 return self.start_instant(text, instant.Intent("open", text=target), mode, decider, user=user)
             return self.start_instant(text, instant.Intent("semantic_preview", text=mode or self.mode), mode, decider, user=user)
-        if "commands.only" in self.capabilities:
+        if "commands.only" in self.capabilities or self.cfg.provider.startswith("local-commands:"):
             notice = instant.Intent("notice", text=RETRY_COMMAND)
             return self.start_instant(text, notice, mode, decider, user=user)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -968,34 +972,6 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
-    async def local_plan(self, t):
-        from .local_planner import LocalProvider, prepare
-
-        prepared = prepare(t.title, self.app_names)
-        if not prepared:
-            raise UnclearCommand(RETRY_COMMAND)
-        b = self.brain(decider="local", model=NoModel())
-        provider = LocalProvider(prepared, b.executor)
-        b.provider = provider
-        b.cfg.max_turns = 1
-        b.cfg.verify_done = False
-        b.cfg.replan_check = False
-        self.tasks.note("Qwen3-0.6B Planner · 本地预览", t.id)
-        await self.publish_tasks()
-        self.planning = b
-        try:
-            result = await b.run(t.title)
-        finally:
-            self.planning = None
-        if result.status == "error":
-            raise instant.InstantError("本地 Qwen 规划失败，请检查模型和运行环境")
-        if not provider.lines:
-            raise UnclearCommand(RETRY_COMMAND)
-        if (result.status != "done" or b.executor.preview_queue
-                or any(m.extra.get("error") or m.extra.get("verdict") == "deny" for m in b.timings)):
-            raise instant.InstantError("未能完成全部预览步骤")
-        self.tasks.note(" → ".join(provider.lines), t.id)
-
     async def finish_preview(self, t):
         self.tasks.done(t.id)
         self.current = None
@@ -1013,56 +989,67 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: OpenSkydive needs Screen Recording to act.")
+                requested = self.mode
+                steps = [intent]
                 if intent.kind == "semantic_preview":
-                    from .intent_router import background, preview, worker
+                    from .intent_router import worker
+                    from .local_planner import resolve
 
                     requested = intent.text
-                    resolve = background if requested == "background" else preview
+                    previous = None
+                    if self.last_local_app:
+                        target, mode, at = self.last_local_app
+                        if mode == requested and self.clock.now() - at <= 60:
+                            previous = target
+                    self.last_local_app = None
                     try:
-                        intent = await asyncio.get_running_loop().run_in_executor(
-                            worker, resolve, t.title, self.app_names)
+                        plan = await asyncio.get_running_loop().run_in_executor(
+                            worker, resolve, t.title, self.app_names, "calculator.ax" in self.capabilities, previous)
                     except (ImportError, OSError, RuntimeError, ValueError) as exc:
                         log(f"local intent unavailable: {type(exc).__name__}")
                         raise UnclearCommand(RETRY_COMMAND) from exc
-                    if self.mode != requested:
-                        raise instant.InstantError("操作模式已更改，已取消")
-                    if not intent:
-                        if requested != "dry-run":
-                            raise UnclearCommand(RETRY_COMMAND)
-                        await self.local_plan(t)
-                        return await self.finish_preview(t)
-                    source = "本地网站" if intent.kind == "website" else "BGE" if requested == "dry-run" else "本地意图"
-                    self.tasks.note(f"{source} · {intent.kind} {intent.text}", t.id)
-                lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
-                b = self.brain(decider=decider, model=NoModel())
-                b.executor.calculator = intent.kind == "calculate"
-                if intent.kind == "website":
-                    b.executor.navigation = intent.text
-                if intent.kind == "app":
-                    b.executor.app_action = intent.text
+                    if not plan:
+                        raise UnclearCommand(RETRY_COMMAND)
+                    source, steps = plan
+                    self.tasks.note(f"{source} · " + " → ".join(f"{x.kind} {x.text}" for x in steps), t.id)
+                batches = [instant.plan(step, frame.width, frame.height, self.pointer_px(frame)) for step in steps]
+                if "commands.only" in self.capabilities:
+                    from .deletion import system_power
+
+                    if any(system_power(line) for batch in batches for line in batch):
+                        raise UnclearCommand("已禁止关机或重启电脑")
                 await self.publish_tasks()
-                await b.raw(lines)
-            failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
-            self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
-            if failed or len(b.timings) < len(lines):
-                self.stopped.add(t.id)
-                why = (
-                    failed[0].extra.get("error")
-                    if failed and failed[0].extra.get("error")
-                    else (
-                        "guide_mode"
-                        if failed and b.cfg.guide
-                        else "blocked by the safety gate"
-                        if failed
-                        else "stopped"
-                    )
-                )
-                why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
-                await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
-            elif intent.kind == "calculate":
-                answer = instant.calculation_answer(intent.text)
-                self.tasks.note(answer, t.id)
-                await self.emit("say", text=answer)
+                for index, (step, lines) in enumerate(zip(steps, batches), 1):
+                    if self.mode != requested or t.id in self.stopped or self.current != t.id:
+                        raise instant.InstantError("操作模式已更改或任务已停止")
+                    b = self.brain(decider=decider, model=NoModel())
+                    b.executor.calculator = step.kind == "calculate"
+                    if step.kind == "website":
+                        b.executor.navigation = step.text
+                    if step.kind == "app":
+                        b.executor.app_action = step.text
+                    await b.raw(lines)
+                    failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
+                    self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
+                    if failed or len(b.timings) < len(lines):
+                        self.stopped.add(t.id)
+                        why = (failed[0].extra.get("error") if failed else None) or (
+                            "guide_mode" if failed and b.cfg.guide else "blocked by the safety gate" if failed else "stopped")
+                        why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
+                        prefix = f"第 {index}/{len(steps)} 步失败，已停止。" if len(steps) > 1 else ""
+                        self.tasks.note(prefix + why, t.id)
+                        await self.emit("error", code="instant", message=f"{prefix}“{t.title[:80]}” did not run: {why}"[:300])
+                        break
+                    if step.kind == "calculate":
+                        answer = instant.calculation_answer(step.text)
+                        self.tasks.note(answer, t.id)
+                        await self.emit("say", text=answer)
+                    if "commands.only" in self.capabilities:
+                        target = step.text if step.kind == "open" else (
+                            step.text.partition(" ")[2] if step.kind == "app" and not step.text.startswith("quit ") else None)
+                        self.last_local_app = (target, requested, self.clock.now()) if target in self.app_names.values() else None
+                    if index < len(steps):
+                        await self.publish_tasks()
         except UnclearCommand as exc:
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)

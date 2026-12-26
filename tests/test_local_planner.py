@@ -73,21 +73,74 @@ def test_no_fallback_for_clear_bge_match(monkeypatch):
     assert intent_router.preview("让微信放一边", NAMES).text == "hide WeChat"
 
 
-def test_mode_change_discards_plan(monkeypatch):
-    sink = SimpleNamespace(s=SimpleNamespace(mode="dry-run"), preview_queue=None)
+async def replay(ws, text, ok=True):
+    await send(ws, "input.text.append", text=text)
+    result = []
+    async with asyncio.timeout(5):
+        while True:
+            e = json.loads(await ws.recv())
+            d = e["data"]
+            if e["type"] == "computer.commands":
+                for cmd in d["cmds"]:
+                    assert cmd["mode"] == "background"
+                    result.append(cmd["line"])
+                    await ack(ws, cmd, ok=ok, error=None if ok else "not_running")
+            if e["type"] == "task.updated" and d["title"] == text and d["state"] in ("done", "stopped"):
+                return d["state"], result
 
-    def change(*args):
-        sink.s.mode = "background"
-        return "开甲"
 
-    monkeypatch.setattr(lp, "planner", lambda: SimpleNamespace(plan=change))
-    provider = lp.LocalProvider(lp.prepare("请打开微信", NAMES), sink)
+@pytest.mark.parametrize("case", ["success", "failure", "mode_change", "bad_tail"])
+def test_background_execution(monkeypatch, case):
+    NoNetwork(monkeypatch)
 
     async def run():
-        assert not [x async for x in provider.stream([], images=[], max_tokens=128)]
-        assert sink.preview_queue is None
+        async with client("background", app_names=NAMES, provider="local-commands:qwen3-0.6b", decider="local") as (ws, s):
+            s.capabilities.update({"commands.only", "app.control"})
+
+            def predict(*args):
+                if case == "mode_change":
+                    s.mode = "dry-run"
+                return "开甲藏乙" if case != "bad_tail" else "开甲退乙"
+
+            monkeypatch.setattr(lp, "planner", lambda: SimpleNamespace(plan=predict))
+            state, lines = await replay(ws, "先打开计算器再隐藏微信", ok=case != "failure")
+            expected = ['open "Calculator"', 'app "hide WeChat"']
+            assert state == ("done" if case == "success" else "stopped")
+            assert lines == (expected if case == "success" else expected[:1] if case == "failure" else [])
 
     asyncio.run(run())
+
+
+def test_short_commands_and_prohibited_power_requests(monkeypatch):
+    NoNetwork(monkeypatch)
+    from openskydive.commands import parse_line
+    from openskydive.server.dispatch import WireGate
+
+    async def run():
+        names = {**NAMES, "teams": "360Teams"}
+        async with client("background", app_names=names, provider="local-commands:qwen3-0.6b", decider="local") as (ws, s):
+            s.capabilities.update({"commands.only", "app.control"})
+            for text in ("开微信", "看微信。", "看 Teams", "看teams"):
+                target = "360Teams" if "teams" in text.lower() else "WeChat"
+                assert await replay(ws, text) == ("done", [f'open "{target}"'])
+            for text in ("先开微信再重启电脑", "关闭电脑", "关 机", "restart my Mac", "shutdown -h now", "reboot"):
+                assert await replay(ws, text) == ("stopped", [])
+            gate = WireGate(s, None)
+            for line in ['type "sudo shutdown -h now"', 'open "重启电脑"']:
+                assert (await gate.assess(parse_line(line))).action == "deny"
+
+    asyncio.run(run())
+
+
+def test_context_and_mixed_tools(monkeypatch):
+    monkeypatch.setattr(intent_router, "preview", lambda *a: None)
+    monkeypatch.setattr(lp, "planner", lambda: SimpleNamespace(plan=lambda text, _: "关甲" if "关" in text else "开甲"))
+    assert lp.resolve("把刚才那个关掉", NAMES) is None
+    assert lp.resolve("把刚才那个关掉", NAMES, previous="WeChat")[1][0].text == "close WeChat"
+    assert lp.resolve("打开计算器再关掉它", NAMES, previous="WeChat")[1][-1].text == "close Calculator"
+    assert lp.resolve("打开微信然后用计算器算100*100", NAMES, True)[1][-1].text == "100*100"
+    assert lp.resolve("打开微信然后用计算器算100*100", NAMES) is None
+    assert lp.resolve("打开微信然后定位聊天", NAMES) is None
 
 
 def test_joint_and_segmented_planning(monkeypatch):

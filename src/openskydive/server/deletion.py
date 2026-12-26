@@ -10,3 +10,14 @@ def destructive(text):
         r"|\b(?:delete|erase|uninstall|rm|rmdir|shred|unlink|empty (?:the )?trash|move to trash)\b",
         text,
     ))
+
+
+def system_power(text):
+    """Reject power requests even when embedded in another local action."""
+    s = re.sub(r"[\s\u200b\u200c\u200d\ufeff_-]+", "", unicodedata.normalize("NFKC", text).casefold())
+    return bool(re.search(
+        r"关机|關機|重启|重啟|重新启动|重新啟動|重新开机|重新開機|断电|關閉電腦"
+        r"|(?:关掉|关闭|关上|关|停掉)(?:这台|我的|本机|一下|掉)?(?:电脑|计算机|系统|mac|电源|机器)"
+        r"|(?:电脑|计算机|系统|mac|电源|机器)(?:给我|帮我|直接|马上)?关(?:掉|闭|了|一下|上|$)"
+        r"|shutdown|poweroff|restart|reboot|systemctl|halt\b|(?:turnoff|powerdown)(?:the|my|this)?(?:mac|computer|system|pc)"
+        r"|(?:power|turn)(?:the|my|this)?(?:mac|computer|system|pc)off", s))
