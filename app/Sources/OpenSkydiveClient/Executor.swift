@@ -518,6 +518,7 @@ public final class Executor {
     /// Background opens without bringing anything forward; drive brings it
     /// forward. A session with a target app opens only that app. What the
     /// brain gets back is the kind (app or folder), never another app's name.
+    var recentChromeTab: (AXNode, Double)?
     var chromePath: () -> String? = {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")?.path
     }
@@ -556,7 +557,9 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
+        let previous = navigate && mode == .background ? chromeBeforeOpen() : nil
         if let err = performOpen(target, mode == .drive) { return fail(err) }
+        if let (root, tabs) = previous { rememberNewChromeTab(root, before: tabs) }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
