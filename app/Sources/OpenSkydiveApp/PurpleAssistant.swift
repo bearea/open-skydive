@@ -222,6 +222,8 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     panel.makeFirstResponder(field)
   }
   @objc func submit() {
+    // The native IME owns its marked text until dictation commits.
+    if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() { return }
     let t = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !t.isEmpty else { return }
     field.stringValue = ""
@@ -236,6 +238,13 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     update()
   }
   @objc func button(_ b: NSButton) {
+    if b === record, NSApp.currentEvent?.modifierFlags.contains(.shift) == true,
+       AppState.shared.usesDoubao {
+      resetProgress()
+      notice = ""
+      focus()
+      return
+    }
     dismissInput()
     let app = AppState.shared
     if b.tag == 2 && !app.listening { app.stop() } else { app.toggleVoice() }
@@ -304,7 +313,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     } else if app.transcribing {
       detail = "正在转写"
     } else if app.controlHeld {
-      detail = "正在录音，松开发送"
+      detail = app.heldBytes == 0 ? "正在启动麦克风…" : "正在录音，松开发送"
     } else if mic {
       detail = app.speechActive ? "检测到说话声" : (app.voiceReady ? "可以继续说" : "等待说话")
     } else {
@@ -330,7 +339,8 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     field.textColor = ink
     field.placeholderAttributedString = NSAttributedString(
-      string: !editing && !detail.isEmpty && detail != "已停止" ? detail : "Local Skydive",
+      string: editing && app.usesDoubao ? "豆包原版听写，回车执行" :
+        (!editing && !detail.isEmpty && detail != "已停止" ? detail : "Local Skydive"),
       attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .medium),
         .foregroundColor: ink.withAlphaComponent(0.79),
@@ -374,6 +384,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     field.frame = CGRect(x: 18, y: barHeight - 34, width: w - (hasStop ? 102 : 66), height: 22)
     record.frame = CGRect(x: w - (hasStop ? 75 : 43), y: barHeight - 38, width: 32, height: 30)
     let tip = "按住 Control 说话，松开发送。点击麦克风切换连续监听。"
+      + (app.usesDoubao ? "Shift 点麦克风后使用豆包原版听写快捷键，回车执行。" : "")
     record.toolTip = tip
     record.setAccessibilityLabel(tip)
     flower.frame = CGRect(x: 112, y: 38, width: 68, height: 68)

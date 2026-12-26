@@ -1067,7 +1067,7 @@ final class AppState: ObservableObject {
     var speechActive: Bool { endpoint.speaking }
     private var quietChunks = 0
     private(set) var controlHeld = false
-    private var heldBytes = 0
+    private(set) var heldBytes = 0
 
     func beginControlTalk() {
         guard !live, !listening, !waitingForVoice, !transcribing, current == nil else { return }
@@ -1158,7 +1158,9 @@ final class AppState: ObservableObject {
         guard listening,status == .connected else{return}
         if controlHeld {
             // Deliberate pauses belong to this recording. Only key-up submits.
+            let first = heldBytes == 0
             heldBytes += chunk.count
+            if first { purple.update() }
             sendVoice(chunk)
             return
         }
