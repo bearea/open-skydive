@@ -50,6 +50,7 @@ public enum Command: Equatable, Sendable {
     /// Open (or bring forward) an app, or open a folder, by name. No OS events,
     /// but it acts: refused in Guide.
     case open(target: String)
+    case app(action: String, target: String)
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -112,6 +113,7 @@ public enum Command: Equatable, Sendable {
         case .typeElement: return "type"
         case .focusElement: return "focus"
         case .open: return "open"
+        case .app: return "app"
         case .copyRegion: return "copy"
         case .pointAt, .pointElement: return "point"
         case .draw(let d): return d.shape.rawValue
@@ -120,7 +122,7 @@ public enum Command: Equatable, Sendable {
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
+    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "app", "open", "copy"].contains(verb) }
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -152,7 +154,7 @@ public enum CommandParser {
     static let inkVerbs: Set<String> = DrawParser.verbs
     static let verbs: Set<String> = Set([
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "point", "ink", "copy",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "app", "open", "point", "ink", "copy",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
@@ -163,7 +165,7 @@ public enum CommandParser {
         "key": "press", "hotkey": "press", "keypress": "press", "sleep": "wait",
         "finish": "done", "write": "type",
     ].merging(DrawParser.aliases) { a, _ in a }
-    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open"]
+    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "app", "open"]
 
     static func unquote(_ text: String) -> String {
         let s = text.trimmingCharacters(in: .whitespaces)
@@ -296,6 +298,12 @@ public enum CommandParser {
                 if text.isEmpty { return bad("type needs text") }
                 if text.count > maxTypeChars { return bad("type text longer than \(maxTypeChars) chars") }
                 return ok(.type(text: text))
+            case "app":
+                let parts = text.split(separator: " ", maxSplits: 1)
+                guard parts.count == 2, parts[1].count <= maxOpenChars,
+                      ["quit", "close", "minimize", "hide", "restore", "activate"].contains(String(parts[0])),
+                      !text.contains("/"), !text.contains(where: { $0.isNewline }) else { return bad("invalid app action") }
+                return ok(.app(action: String(parts[0]), target: String(parts[1])))
             case "open":
                 let printable = !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
                 guard !text.trimmingCharacters(in: .whitespaces).isEmpty, text.count <= maxOpenChars, printable else {

@@ -151,6 +151,36 @@ _MAC_LAUNCH = re.compile(
 )
 
 
+_ACTIONS = {
+    "关闭": "close", "关掉": "close", "关上": "close", "关了": "close", "关": "close", "退出": "quit",
+    "隐藏": "hide", "最小化": "minimize", "缩小到程序坞": "minimize",
+    "恢复": "restore", "还原": "restore", "显示": "restore", "取消隐藏": "restore",
+    "切换": "activate", "切换到": "activate", "转到": "activate", "调出": "activate", "切到": "activate", "激活": "activate", "置前": "activate",
+    "切到前台": "activate", "切换到前台": "activate", "调到前台": "activate", "唤起": "activate",
+    "藏起来": "hide", "隐藏起来": "hide", "收起": "minimize", "最小化到程序坞": "minimize",
+}
+_ACTION = "|".join(sorted(_ACTIONS, key=len, reverse=True))
+
+
+def app_action(text: str, names: dict[str, str]) -> Intent | None:
+    if not names or len(text) > 240 or len(text.splitlines()) != 1:
+        return None
+    s = unicodedata.normalize("NFKC", text).lower().strip().rstrip("。.! ")
+    compact = re.sub(r"^(?:请|麻烦)?(?:帮我|给我)?", "", "".join(s.split()))
+    if m := re.fullmatch(rf"({_ACTION})(?:一下)?(.+)", compact):
+        action, name = _ACTIONS[m[1]], m[2]
+    elif m := re.fullmatch(rf"(?:把|将)?(.+?)({_ACTION})", compact):
+        action, name = _ACTIONS[m[2]], m[1]
+    elif m := re.fullmatch(r"(close|quit|hide|minimize|restore|activate|switch to)\s+(.+)", s):
+        action, name = ("activate" if m[1] == "switch to" else m[1]), "".join(m[2].split())
+    else:
+        return None
+    target = names.get(name)
+    if not target and action in ("close", "minimize", "restore"):
+        target = names.get(re.sub(r"的?窗口$", "", name))
+    return Intent("app", text=f"{action} {target}") if target else None
+
+
 def installed_app(text: str, names: dict[str, str]) -> str | None:
     """Match the complete spoken target against the local Mac's catalog."""
     if not names:
@@ -331,6 +361,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         pointer = None
     x, y = pointer if pointer is not None else (width // 2, height // 2)
     k = intent.kind
+    if k == "app":
+        return ["app " + quote(intent.text)]
     if k == "notice":
         return ["say " + quote(intent.text)]
     if k == "scroll":

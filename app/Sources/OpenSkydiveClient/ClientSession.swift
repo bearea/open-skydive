@@ -200,6 +200,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = OpenSkydive.capabilities
         c.append("calculator.ax")
+        if config.useLocalAppCatalog { c.append("app.control") }
         c.append(config.commandsOnly ? "commands.only" : "chrome.navigate")
         if overlay != nil {
             c.append("draw")
@@ -290,8 +291,9 @@ public final class ClientSession {
             if config.useLocalAppCatalog, !config.isPrivate, config.targetApp == nil,
                BrainLaunch.localEndpoint(config.brainURL.absoluteString) != nil {
                 let apps = MacAppCatalog.installed()
+                catalog = apps.names
                 let original = executor.resolveOpen
-                executor.resolveOpen = { apps.resolve($0, fallback: original) }
+                executor.resolveOpen = { MacAppCatalog.installed().resolve($0, fallback: original) }
                 o["app_names"] = .object(apps.names.mapValues { .string($0) })
             }
             data = .object(o)
@@ -371,6 +373,18 @@ public final class ClientSession {
         connection.send(Envelope(type: type, session: sessionID, ts: clock.now(), data: data))
     }
 
+    private var catalog: [String: String]?
+
+    // Refresh before submission, so installs and removals work in an existing
+    // session. Only sessions that sent a local catalog may send updates.
+    private func refreshCatalog() {
+        guard let previous = catalog else { return }
+        let names = MacAppCatalog.installed().names
+        guard previous != names else { return }
+        catalog = names
+        send(EventType.clientState, ["app_names": names])
+    }
+
     public func resumeInput() {
         stopped = false
         tap?.resetKillSwitch()
@@ -380,6 +394,7 @@ public final class ClientSession {
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
         resumeInput()
+        refreshCatalog()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
@@ -391,12 +406,13 @@ public final class ClientSession {
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
+        refreshCatalog()
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
 
     public func cancelAudio() {
-        send("input.audio.cancel", [String: String]())
+        send(EventType.inputAudioCancel, [String: String]())
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -893,6 +909,10 @@ public final class ClientSession {
             var reason = "unparsed"
             if case .rejected(let r)? = parsed?.result { reason = r }
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
+            return
+        }
+        if case .app(_, let name) = command, catalog?.values.contains(name) != true {
+            finish(cmd, ExecOutcome(ok: false, error: "unknown_app", via: "none"))
             return
         }
         if command.element != nil {

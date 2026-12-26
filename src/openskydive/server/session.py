@@ -337,12 +337,7 @@ class Session:
         self.platform = platform
         # Only names, never paths. Do not copy the inventory into planner prompts or memory.
         names = data.get("app_names")
-        if resolve_platform(platform) == "macos" and isinstance(names, dict) and not self.target_app:
-            self.app_names = {
-                k: v for k, v in names.items()
-                if isinstance(k, str) and 0 < len(k) <= 200 and isinstance(v, str)
-                and 0 < len(v) <= 200 and v.isprintable() and "/" not in v and not v.startswith("~")
-            }
+        self.update_catalog(names)
         await self.emit(
             "session.created",
             session=self.id,
@@ -423,6 +418,14 @@ class Session:
             ),
             seq=seq,
         )
+
+    def update_catalog(self, names):
+        if resolve_platform(self.platform) == "macos" and isinstance(names, dict) and not self.target_app:
+            self.app_names = {
+                k: v for k, v in names.items()
+                if isinstance(k, str) and 0 < len(k) <= 200 and isinstance(v, str)
+                and 0 < len(v) <= 200 and v.isprintable() and "/" not in v and not v.startswith("~")
+            }
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -553,6 +556,8 @@ class Session:
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
                     raise ValueError("invalid held keys")
+                if "app_names" in d:
+                    self.update_catalog(d.pop("app_names"))
                 self.state.update(d)
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
@@ -779,6 +784,9 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if key is None and provider is None and not (self.check_steps or check_steps):
+            if user and "app.control" in self.capabilities:
+                if action := instant.app_action(text, self.app_names):
+                    return self.start_instant(text, action, mode, decider, user=user)
             if "calculator.ax" in self.capabilities and resolve_platform(self.platform) == "macos":
                 if calculation := instant.calculator(text):
                     return self.start_instant(text, calculation, mode, decider, user=user)
@@ -882,6 +890,11 @@ class Session:
 
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
+        "app_not_running": "应用没有运行",
+        "no_window": "没有可以操作的窗口",
+        "window_unsupported": "该窗口不支持此操作，请检查辅助功能权限",
+        "app_action_refused": "应用没有接受操作请求",
+        "ambiguous_instance": "有多个实例正在运行",
         "open_not_found": "no app or folder by that name",
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
@@ -921,6 +934,8 @@ class Session:
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
                 b.executor.calculator = intent.kind == "calculate"
+                if intent.kind == "app":
+                    b.executor.app_action = intent.text
                 await self.publish_tasks()
                 await b.raw(lines)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]

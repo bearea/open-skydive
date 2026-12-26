@@ -154,9 +154,12 @@ class WireSink(Executor):
         self.last_open = None
         self.calculator = False
         self.navigation = None
+        self.app_action = None
 
     async def execute(self, cmd, frame):
         s = self.s
+        if cmd.verb == "app" and (cmd.args["text"] != self.app_action or "app.control" not in s.capabilities):
+            return ExecResult(cmd, error="not_requested")
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:

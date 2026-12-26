@@ -71,7 +71,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"enum": [
-          "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
+          "session.create", "input.text.append", "input.audio.end", "input.audio.cancel", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
@@ -86,7 +86,8 @@
       "allOf": [
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
-        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AudioEnd"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.cancel"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -120,8 +121,18 @@
       "description": "The brain always fills id, session and ts.",
       "required": ["type", "id", "session", "ts", "data"]
     },
+    "AudioEnd": {
+      "x-events": ["input.audio.end"], "x-direction": "client-to-brain",
+      "type": "object", "additionalProperties": false,
+      "properties": {"pointer": {"$ref": "#/$defs/ClientState/properties/pointer"}},
+      "examples": [{}]
+    },
+    "AppNames": {
+      "type": "object", "additionalProperties": {"type": "string", "maxLength": 200},
+      "description": "Local macOS session only. Normalized aliases mapped to application names, never paths."
+    },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["input.audio.cancel", "live.stop"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
     },
@@ -136,6 +147,7 @@
       "required": ["mode", "modes"],
       "additionalProperties": false,
       "properties": {
+        "app_names": {"$ref": "#/$defs/AppNames"},
         "client": {"type": "string", "maxLength": 128},
         "displays": {"type": "array", "items": {"$ref": "#/$defs/Display"}},
         "modes": {"type": "array", "items": {"enum": ["dry-run", "background", "drive", "guide"]}},
@@ -243,8 +255,9 @@
     "ClientState": {
       "x-events": ["client.state"], "x-direction": "client-to-brain", "x-swift": "ClientState",
       "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
-      "type": "object", "required": ["held", "pointer"], "additionalProperties": false,
+      "type": "object", "anyOf": [{"required": ["held", "pointer"]}, {"required": ["app_names"]}], "additionalProperties": false,
       "properties": {
+        "app_names": {"$ref": "#/$defs/AppNames"},
         "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
@@ -356,7 +369,9 @@
       "type": "object", "required": ["cmd_id", "line"], "additionalProperties": false,
       "properties": {
         "cmd_id": {"type": "string"},
-        "line": {"type": "string"},
+        "line": {"type": "string", "description": "app.control supports app with a quoted action and installed app name. Actions: activate, restore, close, quit, hide, minimize."},
+        "calculator": {"type": "boolean"},
+        "navigate": {"type": "boolean"},
         "seq": {"type": "integer", "minimum": 0},
         "frame_seq": {"type": "integer", "minimum": 0},
         "mode": {"enum": ["dry-run", "background", "drive", "guide"]},

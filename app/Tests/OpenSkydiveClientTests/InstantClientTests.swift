@@ -182,3 +182,14 @@ import Testing
         #expect(UserInputTap.observe(.keyDown, key, time: 1)?.x == nil)
     }
 }
+
+@Test func namedAppShortcutsDoNotConfuseCloseAndQuit() {
+    #expect(Executor.appShortcut == ["quit": "q", "close": "w", "minimize": "m", "hide": "h"])
+    for verb in ["quit", "close", "minimize", "hide", "activate", "restore"] {
+        let command = Command.app(action: verb, target: "QQMusic")
+        #expect(CommandParser.parse("app \"\(verb) QQMusic\"")?.command == command)
+        #expect(command.isMutating)
+        #expect(!Executor(mode: .guide).execute(command, mapping: nil).ok)
+    }
+    #expect(CommandParser.parse("app \"kill QQMusic\"")?.command == nil)
+}

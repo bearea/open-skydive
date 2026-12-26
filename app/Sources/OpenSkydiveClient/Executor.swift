@@ -180,6 +180,7 @@ public final class Executor {
         if cmd.element != nil {  // only executeElement acts on table ids
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
+        if case .app(let action, let name) = cmd { return controlApp(action, name: name) }
         if case .open(let name) = cmd { return open(name, navigate: navigate) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }

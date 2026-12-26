@@ -630,3 +630,37 @@ def test_commands_only_never_builds_a_planner(monkeypatch):
 
     asyncio.run(run())
     assert not offline.calls
+
+
+def test_app_management_without_model_and_after_new_install(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", app_names={"计算器": "Calculator"}, provider="rapid-mlx:local", decider="local") as (ws, s):
+            s.capabilities.update({"commands.only", "app.control"})
+            for text, expected in [("关闭计算器", "close Calculator"), ("退出计算器。", "quit Calculator"),
+                                   ("请把计算器最小化", "minimize Calculator"), ("隐藏计算器", "hide Calculator"),
+                                   ("恢复计算器", "restore Calculator"), ("切换到计算器", "activate Calculator"),
+                                   ("隐藏新应用", "hide New App")]:
+                if "新应用" in text:
+                    await send(ws, "client.state", app_names={"新应用": "New App"})
+                await send(ws, "input.text.append", text=text)
+                cmd = (await asyncio.wait_for(until(ws, "computer.commands"), 2))["cmds"][0]
+                assert cmd["line"] == f'app "{expected}"'
+                await ack(ws, cmd)
+                await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("text, action", [
+    ("切换 QQ 音乐", "activate"), ("切换到qq音乐", "activate"), ("请把QQ音乐切到前台", "activate"),
+    ("帮我把QQ音乐关掉", "close"), ("关闭QQ音乐窗口", "close"), ("退出QQ音乐", "quit"),
+    ("把QQ音乐隐藏起来", "hide"), ("将QQ音乐最小化", "minimize"), ("还原QQ音乐", "restore"),
+])
+def test_exact_app_actions(text, action):
+    names = {"qq音乐": "QQMusic"}
+    assert instant.app_action(text, names).text == action + " QQMusic"
+    assert instant.installed_app("打开QQ音乐", names) == "QQMusic"
+    for negative in ["不要退出QQ音乐", "退出QQ音乐然后关机", "关闭所有应用", "强制退出QQ音乐", "结束运行QQ音乐"]:
+        assert instant.app_action(negative, names) is None
