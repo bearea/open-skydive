@@ -43,11 +43,15 @@ def test_native_planner_previews_entire_valid_plan_only(monkeypatch, output, exp
             s.capabilities.update({"commands.only", "app.control"})
             await send(ws, "input.text.append", text="收起微信然后打开计算器")
             result = []
+            active = False
             async with asyncio.timeout(5):
                 while True:
                     event = json.loads(await ws.recv())
                     data = event["data"]
+                    if event["type"] == "task.updated" and data["state"] == "active":
+                        active = True
                     if event["type"] == "computer.commands":
+                        assert active
                         for cmd in data["cmds"]:
                             assert cmd["mode"] == "dry-run"
                             if not cmd["line"].startswith("done "):

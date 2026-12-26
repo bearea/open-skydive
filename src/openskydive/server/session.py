@@ -964,6 +964,7 @@ class Session:
         b.cfg.verify_done = False
         b.cfg.replan_check = False
         self.tasks.note("Qwen3-0.6B Planner · 本地预览", t.id)
+        await self.publish_tasks()
         self.planning = b
         try:
             result = await b.run(t.title)
