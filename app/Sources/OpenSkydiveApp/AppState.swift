@@ -1068,6 +1068,7 @@ final class AppState: ObservableObject {
     private var endpoint = VoiceEndpoint()
     private(set) var transcribing = false
     private(set) var voiceReady = false
+    var speechActive: Bool { endpoint.speaking }
     private var quietChunks = 0
     func toggleVoice(){
         if live { setLive(false) }
@@ -1115,8 +1116,7 @@ final class AppState: ObservableObject {
     }
     private func receiveVoice(_ chunk:Data){
         guard listening,status == .connected else{return}
-        let rms=chunk.withUnsafeBytes{AudioLevel.rms(Array($0.bindMemory(to:Int16.self)))}
-        switch endpoint.feed(rms) {
+        switch endpoint.feedPCM(chunk) {
         case .idle:
             preRoll.append(chunk)
             if preRoll.count > 6 { preRoll.removeFirst() }

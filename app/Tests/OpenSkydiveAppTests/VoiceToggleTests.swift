@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import OpenSkydiveApp
 
@@ -40,4 +41,26 @@ import Testing
     #expect(!gate.speaking)
     #expect((0..<15).map { _ in gate.feed(0.06) }.contains(.begin))
     #expect((0..<18).map { _ in gate.feed(0.011) }.contains(.finish))
+}
+
+@Test func endpointSeparatesQuietSpeechFromFanAndBroadbandNoise() {
+    var detector = VoiceEndpoint()
+    var seed: UInt32 = 1
+    func chunk(_ frame: Int, speech: Bool) -> Data {
+        var samples = [Int16]()
+        for i in 0..<960 {
+            seed = 1664525 &* seed &+ 1013904223
+            let t = Double(frame * 960 + i) * 2 * Double.pi / 24000
+            let noise = 55 * sin(85 * t) + 20 * (Double(seed) / Double(UInt32.max) - 0.5)
+            let voice = 105 * sin(195 * t) + 52 * sin(390 * t)
+            samples.append(Int16(noise + (speech ? voice : 0)))
+        }
+        return samples.withUnsafeBytes { Data($0) }
+    }
+    for i in 0..<50 { #expect(detector.feedPCM(chunk(i, speech: false)) == .idle) }
+    let spoken = (50..<70).map { detector.feedPCM(chunk($0, speech: true)) }
+    #expect(spoken.filter { $0 == .begin }.count == 1)
+    let end = (70..<85).map { detector.feedPCM(chunk($0, speech: false)) }
+    #expect(end.firstIndex(of: .finish) == 9)
+    #expect(!detector.speaking)
 }
