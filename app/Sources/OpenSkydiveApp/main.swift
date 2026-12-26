@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var purpleObserver:AnyCancellable?
     var statusItem: NSStatusItem?
     var windows: [String: NSWindow] = [:]
-    var hotkey: Hotkey?
+    var hotkey: ControlTalk?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
@@ -190,17 +190,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func registerShortcuts() {
+        hotkey?.reset()
         hotkey = nil
         stopHotkey = nil
         openHotkey = nil
         var taken: [String] = []
-        let talk = state.companion.talk
-        refreshIndicator()  // the tooltip names the chosen talk shortcut
-        let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
-                       down: { [weak self] in self?.state.toggleVoice() },
-                       up: {})
+        refreshIndicator()
+        let h = ControlTalk(begin: { [weak self] in self?.state.beginControlTalk() },
+                            finish: { [weak self] submit in self?.state.finishControlTalk(submit: submit) })
+        hotkey = h
         state.talkShortcutRegistered = h.registered
-        if h.registered { hotkey = h } else { taken.append(talk.display) }
         if let stop = state.companion.stop {
             let s = Hotkey(id: 2, keyCode: UInt32(stop.keyCode), modifiers: stop.carbonModifiers,
                            down: { [weak self] in self?.state.stop() }, up: {})
@@ -209,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The open shortcut: refused when it is the talk or stop shortcut, or
         // one macOS holds itself; said so in Settings and onboarding.
         let c = state.companion
-        var openProblem = CommandBox.openShortcutProblem(open: c.open, talk: c.talk, stop: c.stop,
+        var openProblem = CommandBox.openShortcutProblem(open: c.open, talk: nil, stop: c.stop,
                                                          systemHeld: c.open.map(systemHolds) ?? false)
         if let open = c.open, openProblem == nil {
             let o = Hotkey(id: 3, keyCode: UInt32(open.keyCode), modifiers: open.carbonModifiers,
@@ -217,18 +216,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if o.registered {
                 openHotkey = o
             } else {
-                openProblem = CommandBox.openShortcutProblem(open: open, talk: c.talk, stop: c.stop,
+                openProblem = CommandBox.openShortcutProblem(open: open, talk: nil, stop: c.stop,
                                                              systemHeld: false, registered: false)
             }
         }
         state.openShortcutNote = openProblem
-        let held = systemHolds(talk)
         state.shortcutNote = !taken.isEmpty
             ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
-            : (held ? SystemShortcuts.note(talk) : nil)
+            : (h.registered ? nil : "请允许 Local Skydive 监控输入或使用辅助功能，再重新打开应用。")
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        hotkey?.reset()
         state.mic.stop()
         runtime.stop()
         state.session?.close()
@@ -247,13 +246,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
             b.title = " " + state.menuBarTitle
-            b.toolTip = "\(state.sendingText). Press \(state.companion.talk.display) to talk."
+            b.toolTip = "\(state.sendingText). 按住 Control 说话，松开发送。"
             b.setAccessibilityLabel("OpenSkydive\(word). \(state.sendingText)")
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""
             b.imagePosition = .imageOnly
-            b.toolTip = "OpenSkydive: press \(state.companion.talk.display) to talk. Not sending anything."
+            b.toolTip = "OpenSkydive: 按住 Control 说话，松开发送。 Not sending anything."
             b.setAccessibilityLabel("OpenSkydive\(word)")
         }
     }
@@ -386,7 +385,7 @@ enum StatusIcon {
     }
 }
 
-/// Carbon may repeat key-down while Space is held. Toggle once per physical press.
+/// Suppress repeats of the open and stop shortcuts.
 struct HotkeyLatch {
     private var held = false
 
@@ -462,15 +461,6 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
         c.microphoneUID=d.string(forKey:"inputUID").flatMap{$0.isEmpty ? nil : $0}
         c.save(to:d)
         d.set(true,forKey:"purpleSetup")
-    }
-    if !d.bool(forKey: "controlSpaceMigrated") {
-        var c = CompanionSettings.load(from: d)
-        if c.talk == Shortcut(keyCode: 49, modifiers: [.option]) || c.talk == .defaultTalk {
-            c.talk = .defaultTalk
-            c.save(to: d)
-            d.set(true, forKey: CompanionSettings.talkMovedKey)
-        }
-        d.set(true, forKey: "controlSpaceMigrated")
     }
     let delegate = AppDelegate()
     app.delegate = delegate

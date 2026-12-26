@@ -64,3 +64,30 @@ import Testing
     #expect(end.firstIndex(of: .finish) == 9)
     #expect(!detector.speaking)
 }
+
+@Test func controlAloneSubmitsOnceAfterHold() {
+    var g = ControlGesture()
+    #expect(g.change(control: true, alone: true, controlKey: true) == .arm)
+    #expect(g.elapsed() == .start)
+    #expect(g.elapsed() == .none)
+    #expect(g.change(control: true, alone: true, controlKey: true) == .none)
+    #expect(g.change(control: false, alone: true, controlKey: true) == .submit)
+    #expect(g.change(control: false, alone: true, controlKey: true) == .none)
+}
+
+@Test func controlChordsAndShortTapsNeverSubmit() {
+    var g = ControlGesture()
+    #expect(g.change(control: true, alone: true, controlKey: true) == .arm)
+    #expect(g.change(control: false, alone: true, controlKey: true) == .none)
+    #expect(g.elapsed() == .none)
+    for started in [true, false] {
+        #expect(g.change(control: true, alone: true, controlKey: true) == .arm)
+        if started { #expect(g.elapsed() == .start) }
+        #expect(g.interrupt() == (started ? .cancel : .none))
+        #expect(g.change(control: false, alone: true, controlKey: true) == .none)
+    }
+    #expect(g.change(control: true, alone: false, controlKey: true) == .none)
+    #expect(g.change(control: true, alone: true, controlKey: false) == .none)
+    #expect(g.elapsed() == .none)
+    #expect(g.change(control: false, alone: true, controlKey: true) == .none)
+}

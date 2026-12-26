@@ -666,18 +666,12 @@ struct OnboardingView: View {
     @ViewBuilder var voiceStep: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
-                Text("Press").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                if state.companion.talk == .defaultTalk {
-                    OBKeycap(text: "⌃ control")
-                    Text("+").font(.title3).foregroundStyle(OB.ink2)
-                    OBKeycap(text: "space")
-                } else {
-                    OBKeycap(text: state.companion.talk.display)
-                }
-                Text("to toggle listening.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                Text("按住").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                OBKeycap(text: "⌃ Control")
+                Text("说话，松开发送").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
             }
             .accessibilityElement(children: .ignore)
-            .obLabel("Press \(state.companion.talk.words) to toggle listening. Change it in Settings > Shortcuts.")
+            .obLabel("按住 Control 说话，松开发送")
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {

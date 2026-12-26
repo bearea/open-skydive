@@ -56,8 +56,8 @@ struct PopoverView: View {
             }
             askField.padding(.horizontal, 14)
             talkHint.padding(.horizontal, 14).padding(.top, 6)
-            if let note = state.talkMovedNote ?? state.shortcutNote {
-                shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
+            if let note = state.shortcutNote {
+                shortcutNotice(note).padding(.horizontal, 14).padding(.top, 6)
             }
             if let note = state.updateNote {
                 updateNotice(note).padding(.horizontal, 14).padding(.top, 6)
@@ -181,7 +181,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-            .help("Talk: press \(state.companion.talk.display)")
+            .help("点击切换连续监听，或按住 Control 说话")
             TextField("Ask OpenSkydive to do something", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
@@ -200,29 +200,25 @@ struct PopoverView: View {
     /// shortcut that already existed), plus the instant commands.
     var talkHint: some View {
         HStack(spacing: 6) {
-            Text("Press").font(T.caption).foregroundStyle(P.ink2)
-            Keycap(text: state.companion.talk.display)
-            Text("to toggle listening").font(T.caption).foregroundStyle(P.ink2)
+            Text("按住").font(T.caption).foregroundStyle(P.ink2)
+            Keycap(text: "⌃ Control")
+            Text("说话，松开发送").font(T.caption).foregroundStyle(P.ink2)
             Spacer(minLength: 4)
             Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).fixedSize(horizontal: false, vertical: true)
                 .help("Instant commands need no model: " + OpenSkydive.instantExamples.joined(separator: ", "))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Talk shortcut: press \(state.companion.talk.words), from any app")
+        .accessibilityLabel("按住 Control 说话，松开发送")
     }
 
     /// Under the talk hint: the shortcut was changed for this Mac, or the
     /// chosen one is held by macOS or another app (also in Settings > Shortcuts).
-    func shortcutNotice(_ note: String, dismissable: Bool) -> some View {
+    func shortcutNotice(_ note: String) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "keyboard").font(.system(size: 10)).foregroundStyle(P.hold)
             Text(note).font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if dismissable {
-                Button("OK") { state.talkMovedNote = nil }.buttonStyle(LinkButton())
-            } else {
-                Button("Change") { openSettings() }.buttonStyle(LinkButton())
-            }
+            Button("Change") { openSettings() }.buttonStyle(LinkButton())
         }
     }
 

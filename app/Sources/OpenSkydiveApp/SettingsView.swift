@@ -371,14 +371,11 @@ struct SettingsView: View {
     var shortcuts: some View {
         Form {
             Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk (hold)") {
-                    ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
-                                     clearable: false) { s in
-                        if let s { state.companion.talk = s }
-                    }
-                }
+                LabeledContent("按住说话，松开发送") { Keycap(text: "⌃ Control") }
+                Text("左右 Control 均可单独使用。组合键取消本段录音，点击悬浮框可以打字。")
+                    .font(T.callout).foregroundStyle(P.ink2)
                 LabeledContent("Open the command box") {
-                    ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
+                    ShortcutRecorder(current: state.companion.open, others: [state.companion.stop],
                                      clearable: true) { s in
                         state.companion.open = s
                     }
@@ -386,7 +383,7 @@ struct SettingsView: View {
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
-                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
+                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.open],
                                      clearable: true) { s in
                         state.companion.stop = s
                     }
@@ -395,9 +392,6 @@ struct SettingsView: View {
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
                     .font(T.callout).foregroundStyle(P.ink2)
-                if state.companion.talk != .defaultTalk {
-                    Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
-                }
             }
         }
     }

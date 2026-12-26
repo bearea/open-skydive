@@ -281,8 +281,6 @@ final class AppState: ObservableObject {
     @Published var openShortcutNote: String?
     /// The open shortcut, only when it works on this Mac.
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
-    /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
-    @Published var talkMovedNote: String?
     /// The latest answer OpenSkydive gave in words (Copy / Insert).
     @Published var answer: String?
     @Published var answerNote: String?
@@ -344,18 +342,7 @@ final class AppState: ObservableObject {
         self.loginItem = loginItem
         self.microphones = microphones
         let d = store
-        // Not ⌃Space on a Mac where macOS switches the input source on it: the
-        // default, and a saved ⌃Space once (the popover says so). Sample and
-        // self-test settings keep the plain default.
-        var talkMoved = false
-        if d === UserDefaults.standard {
-            let loaded = CompanionSettings.load(from: d, symbolicHotKeys: AppState.symbolicHotKeys,
-                                                keyboardSources: AppState.keyboardSources)
-            companion = loaded.settings
-            talkMoved = loaded.moved
-        } else {
-            companion = CompanionSettings.load(from: d)
-        }
+        companion = CompanionSettings.load(from: d)
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? OpenSkydive.defaultBrainURL
         let benchmarkDefault = d === UserDefaults.standard ? ModelBenchmarks.best() : nil
@@ -407,7 +394,6 @@ final class AppState: ObservableObject {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
         }
-        if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
@@ -660,6 +646,7 @@ final class AppState: ObservableObject {
 
     func connectionFailed(_ why: String) {
         session = nil
+        transcribing = false
         status = .unreachable(why)
         label = .idle
         if listening { stopListening() }
@@ -688,6 +675,7 @@ final class AppState: ObservableObject {
         let attempt = UUID()
         connectionAttempt = attempt
         session?.close()
+        transcribing = false
         session = nil
         if listening { stopListening() }
         label = .idle
@@ -886,7 +874,7 @@ final class AppState: ObservableObject {
             }
         }
         s.events.liveTranscript = { [weak self, weak s] t in
-            guard let self, let s, self.session === s, self.listening || self.live else { return }
+            guard let self, let s, self.session === s, self.listening || self.live || self.transcribing else { return }
             if t.role == "user" {
                 if t.final == true {
                     self.transcribing = false
@@ -997,6 +985,9 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        if transcribing && !listening { session?.cancelAudio() }
+        transcribing = false
+        controlHeld = false
         waitingForVoice = false
         if listening { stopListening() }
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
@@ -1070,9 +1061,51 @@ final class AppState: ObservableObject {
     private(set) var voiceReady = false
     var speechActive: Bool { endpoint.speaking }
     private var quietChunks = 0
+    private(set) var controlHeld = false
+    private var heldBytes = 0
+
+    func beginControlTalk() {
+        guard !live, !listening, !waitingForVoice, !transcribing, current == nil else { return }
+        controlHeld = true
+        heldBytes = 0
+        if purple.editing || purple.field.currentEditor() != nil { purple.dismissInput() }
+        startListening()
+        if !listening && !waitingForVoice { controlHeld = false }
+    }
+
+    func finishControlTalk(submit: Bool) {
+        guard controlHeld else { return }
+        guard submit, listening, status == .connected else {
+            stopListening()
+            return
+        }
+        // stop() flushes the partial 40 ms chunk via onChunk. Process its
+        // queued callback before the single end-of-utterance event.
+        let ticket = voiceGeneration
+        mic.stop()
+        mic.onChunk = nil
+        mic.onLevel = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.voiceGeneration == ticket, self.controlHeld else { return }
+            self.voiceGeneration = UUID()
+            self.controlHeld = false
+            self.listening = false
+            self.voiceReady = false
+            purple.meter = 0
+            self.transcribing = self.heldBytes >= 4800
+            if self.transcribing {
+                self.session?.endAudio()
+            } else if self.heldBytes > 0 {
+                self.session?.cancelAudio()
+            }
+            purple.update()
+        }
+    }
+
     func toggleVoice(){
         if live { setLive(false) }
         else if waitingForVoice || listening { stopListening() }
+        else if transcribing { stop() }
         else { startListening() }
     }
     func startListening() {
@@ -1116,6 +1149,12 @@ final class AppState: ObservableObject {
     }
     private func receiveVoice(_ chunk:Data){
         guard listening,status == .connected else{return}
+        if controlHeld {
+            // Deliberate pauses belong to this recording. Only key-up submits.
+            heldBytes += chunk.count
+            sendVoice(chunk)
+            return
+        }
         switch endpoint.feedPCM(chunk) {
         case .idle:
             preRoll.append(chunk)
@@ -1144,6 +1183,7 @@ final class AppState: ObservableObject {
         }
     }
     func stopListening() {
+        controlHeld = false
         waitingForVoice = false
         voiceGeneration = UUID()
         guard listening, !live else { return }
@@ -1265,7 +1305,7 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
-        if listening && t.state == "active" && t.origin == "user" {
+        if (listening || transcribing) && t.state == "active" && t.origin == "user" {
             transcribing = false
             voiceReady = true
         }

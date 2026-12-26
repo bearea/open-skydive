@@ -220,6 +220,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     panel.makeFirstResponder(nil)
     panel.resignKey()
     notice = ""
+    words = ""
     AppState.shared.ask(t)
     update()
   }
@@ -234,7 +235,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     let app = AppState.shared
     hidden = !app.showBuddy
     let mic = app.listening
-    let voice = mic && !editing
+    let voice = (mic || app.transcribing) && !editing
     let busy = app.label == .thinking || app.label == .working
     let detail: String
     if app.waitingForVoice {
@@ -245,12 +246,14 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       detail = "请查看操作确认"
     } else if busy {
       detail = app.label == .thinking ? "正在思考" : "正在执行"
-    } else if mic && app.transcribing {
+    } else if app.transcribing {
       detail = "正在转写"
+    } else if app.controlHeld {
+      detail = "正在录音，松开发送"
     } else if mic {
       detail = app.speechActive ? "检测到说话声" : (app.voiceReady ? "可以继续说" : "等待说话")
     } else {
-      detail = ""
+      detail = words.isEmpty ? "按住 Control 说话" : words
     }
     let spoken = voice && !words.isEmpty
     label.stringValue = spoken ? words : detail
@@ -314,8 +317,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     field.frame = CGRect(x: 18, y: barHeight - 34, width: w - (hasStop ? 102 : 66), height: 22)
     record.frame = CGRect(x: w - (hasStop ? 75 : 43), y: barHeight - 38, width: 32, height: 30)
-    let shortcut = app.companion.talk.display.replacingOccurrences(of: "Space", with: " 空格")
-    let tip = mic ? "关闭麦克风" : "开始语音操控（\(shortcut)）"
+    let tip = "按住 Control 说话，松开发送。点击麦克风切换连续监听。"
     record.toolTip = tip
     record.setAccessibilityLabel(tip)
     flower.frame = CGRect(x: 112, y: 38, width: 68, height: 68)
