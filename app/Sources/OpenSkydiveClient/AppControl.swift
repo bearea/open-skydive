@@ -166,6 +166,14 @@ extension Executor {
                 return ExecOutcome(ok: true, via: "pid-events", planned: events)
             } catch { return failure("app_action_refused") }
         case "pause", "play", "next_track", "previous_track":
+            let pid = app.processIdentifier
+            pauseChecks = pauseChecks.filter { $0.value.pending }
+            if let existing = pauseChecks[pid] {
+                // A second press while the menu still says Pause could resume playback.
+                if action == "pause" { return existing.outcome(via: "pause-pending") }
+                existing.result.cancel()
+                pauseChecks.removeValue(forKey: pid)
+            }
             // Prefer the player's explicit menu item to a play/pause toggle.
             if let menuBar = root.node(kAXMenuBarAttribute),
                let playback = menuBar.children.first(where: { Self.isPlaybackBar($0.title) }),
@@ -180,21 +188,7 @@ extension Executor {
                 if items.count == 1, let item = items.first, item.enabled {
                     if Self.playingState(item.title) == (action == "play") { return ExecOutcome(ok: true, via: "noop") }
                     if item.perform(kAXPressAction) {
-                        // A closed player window can still be playing. Confirm the
-                        // menu switched to Play; never toggle again on timeout.
-                        if action == "pause" {
-                            for _ in 0..<24 {
-                                Thread.sleep(forTimeInterval: 0.05)
-                                // QQMusic may rebuild the entire menu on a state change.
-                                let current = root.node(kAXMenuBarAttribute)?.children
-                                    .first(where: { Self.isPlaybackBar($0.title) })?.children
-                                    .first(where: { $0.role == kAXMenuRole })
-                                let states = current?.children.filter { $0.role == kAXMenuItemRole }
-                                    .compactMap { Self.playingState($0.title) }
-                                if states == [false] { return ExecOutcome(ok: true, via: "playback-menu") }
-                            }
-                            return failure("playback_state_unknown")
-                        }
+                        if action == "pause" { return checkingPause(pid: pid, via: "playback-menu") }
                         return ExecOutcome(ok: true, via: "playback-menu")
                     }
                 }
@@ -203,35 +197,20 @@ extension Executor {
                 Self.isPlaybackBar($0.title) || Self.isPlaybackBar($0.label)
             }
             guard bars.count == 1 else { return failure("playback_bar_unavailable") }
-            let buttons = bars[0].children.filter { $0.role == kAXButtonRole }
             if let labels = Self.trackLabels[action] {
+                let buttons = bars[0].children.filter { $0.role == kAXButtonRole }
                 let matches = buttons.filter { labels.contains($0.title) || labels.contains($0.label) }
                 guard matches.count == 1, let button = matches.first, button.enabled,
                       button.perform(kAXPressAction) else { return failure("track_unavailable") }
                 return ExecOutcome(ok: true, via: "playback-button")
             }
-            let states = buttons.compactMap { button -> (AXNode, Bool)? in
-                let labels = [button.title, button.label, button.value ?? "", button.string(kAXHelpAttribute) ?? ""]
-                let values = Set(labels.compactMap(Self.playingState))
-                guard values.count == 1, let playing = values.first else { return nil }
-                return (button, playing)
-            }
+            let states = Self.playbackButtons(in: bars[0])
             guard states.count == 1 else {
                 return failure("playback_state_unknown")
             }
             if states[0].1 == (action == "play") { return ExecOutcome(ok: true, via: "noop") }
             ok = states[0].0.perform(kAXPressAction)
-            if ok && action == "pause" {
-                let button = states[0].0
-                for _ in 0..<16 {
-                    let labels = [button.title, button.label, button.value ?? "", button.string(kAXHelpAttribute) ?? ""]
-                    if Set(labels.compactMap(Self.playingState)) == [false] {
-                        return ExecOutcome(ok: true, via: "playback-button")
-                    }
-                    Thread.sleep(forTimeInterval: 0.04)
-                }
-                return failure("playback_state_unknown")
-            }
+            if ok && action == "pause" { return checkingPause(pid: pid, via: "playback-button") }
         case "activate", "restore":
             if app.isHidden { _ = app.unhide() }
             if let win = root.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }),

@@ -1,3 +1,4 @@
+import os
 import CoreGraphics
 import Foundation
 import Testing
@@ -208,4 +209,26 @@ import Testing
     #expect(Executor.tabScore("站点首页 · 示例", query: "站点首页") > Executor.tabScore("消息 - 站点首页", query: "站点首页"))
     #expect(Executor.tabScore("GitLab", query: "gitlab") == 3)
     #expect(Executor.tabScore("用户文档", query: "gitlab") == 0)
+}
+
+@Test func asynchronousPauseReadsAtMostTwiceWithoutPostingInput() async {
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    let first = PauseCheck(delays: [.zero, .zero]) {
+        count.withLock { $0 += 1 }
+        return true
+    }
+    #expect(await first.result.value.0 == .confirmed)
+    #expect(count.withLock { $0 } == 1)
+    let check = PauseCheck(delays: [.zero, .zero]) {
+        count.withLock { $0 += 1 }
+        return false
+    }
+    #expect(await check.result.value.0 == .unknown)
+    #expect(count.withLock { $0 } == 3)
+    let later = PauseCheck(delays: [.seconds(10)]) { true }
+    #expect(later.pending)
+    #expect(later.outcome(via: "pause-pending").pauseCheck === later)
+    later.result.cancel()
+    #expect(await later.result.value.0 == .superseded)
+    #expect(!later.pending)
 }
