@@ -294,7 +294,8 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
                 return "Qwen3-0.6B Planner", steps
             if guesses and len(parts) == 1:
                 guess = guesses[0]
-                if (candidate := guess.intent(text)) and consistent(guess.action, prepared[0]):
+                candidate = preview(text, names, ranked=guess)
+                if candidate and candidate.kind != "website" and consistent(guess.action, prepared[0]):
                     return "BGE", [candidate]
             if prediction is None:
                 raise RuntimeError("local planner unavailable")

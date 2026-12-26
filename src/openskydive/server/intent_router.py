@@ -227,12 +227,12 @@ def warmup():
         planner()
 
 
-def preview(text, names):
+def preview(text, names, *, ranked=None):
     if len(text) > 100 or len(text.splitlines()) != 1:
         return None
     pair = extract(text, names)
     if pair is not None:
-        guess = router().rank(*pair)
+        guess = ranked if ranked is not None else router().rank(*pair)
         if "还原" in pair[0] and guess.action != "restore":
             return None
         if guess.confident:

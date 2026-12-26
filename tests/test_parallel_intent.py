@@ -40,3 +40,20 @@ def test_model_failure_keeps_exact_command(monkeypatch):
     source, actions = pi.resolve("打开微信", {"微信": "WeChat"})
     assert source == "Brain"
     assert actions == [pi.instant.Intent("open", text="WeChat")]
+
+
+def test_restore_does_not_fall_back_to_activation(monkeypatch):
+    guess = pi.ir.Prediction("activate", "WeChat", 0.99, 0.20)
+    monkeypatch.setattr(pi, "predict", lambda *_: "")
+    monkeypatch.setattr(pi, "rank", lambda *_: [guess])
+    assert pi.resolve("微信还原回来吧", {"微信": "WeChat"}) is None
+
+
+def test_fallback_uses_existing_ranking(monkeypatch):
+    guess = pi.ir.Prediction("open", "WeChat", 0.99, 0.20)
+    monkeypatch.setattr(pi, "predict", lambda *_: "")
+    monkeypatch.setattr(pi, "rank", lambda *_: [guess])
+    monkeypatch.setattr(pi.ir, "router", lambda: pytest.fail("unexpected second ranking"))
+    assert pi.resolve("请帮忙运行微信吧", {"微信": "WeChat"}) == (
+        "BGE", [pi.instant.Intent("open", text="WeChat")]
+    )
