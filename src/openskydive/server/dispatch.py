@@ -153,6 +153,7 @@ class WireSink(Executor):
         self.clipboard_said = False
         self.last_open = None
         self.calculator = False
+        self.navigation = None
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -187,6 +188,8 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        if cmd.verb == "open" and self.navigation == cmd.args["text"]:
+            item["navigate"] = True
         if self.calculator and cmd.verb == "press":
             item["calculator"] = True
         if point := target(cmd, frame):
@@ -332,7 +335,7 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines):
+    async def raw(self, lines, *, request_time=None, task="Direct commands"):
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
@@ -340,10 +343,11 @@ class SessionBrain(Brain):
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
-        self.task = "Direct commands"
+        self.task = task
         for i, cmd in enumerate(commands, 1):
             t = self.clock.now()
-            await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
+            start = request_time if request_time is not None else t
+            await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, min(frame.t, start), start, start, t, t), frame)
             last = self.timings[-1].extra
             if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
                 break

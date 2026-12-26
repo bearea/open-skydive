@@ -779,9 +779,6 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if key is None and provider is None and not (self.check_steps or check_steps):
-            if "chrome.baidu" in self.capabilities and resolve_platform(self.platform) == "macos":
-                if homepage := instant.baidu_homepage(text):
-                    return self.start_instant(text, homepage, mode, decider, user=user)
             if "calculator.ax" in self.capabilities and resolve_platform(self.platform) == "macos":
                 if calculation := instant.calculator(text):
                     return self.start_instant(text, calculation, mode, decider, user=user)
@@ -825,7 +822,15 @@ class Session:
                 await self.fresh()
                 self.planning = b
                 try:
-                    result = await b.run(t.title)
+                    result = None
+                    if (t.id in self.user_tasks and "chrome.navigate" in self.capabilities
+                            and b.provider.name.startswith("rapid-mlx:") and resolve_platform(self.platform) == "macos"
+                            and not b.cfg.guide and not b.cfg.check_steps):
+                        from .navigation import navigate
+
+                        result = await navigate(b, t.title)
+                    if result is None:
+                        result = await b.run(t.title)
                 finally:
                     self.planning = None
             if b.cfg.guide:

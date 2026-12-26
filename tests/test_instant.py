@@ -584,23 +584,29 @@ def test_calculator_keys_are_targeted_and_acknowledged(monkeypatch):
     asyncio.run(run())
 
 
-def test_baidu_homepage_requires_a_complete_navigation_request():
-    for text in ["浏览器打开百度", "用谷歌浏览器打开百度首页。", "打开浏览器，打开百度", "打开百度", "Chrome 打开百度"]:
-        assert instant.baidu_homepage(text).text == "https://www.baidu.com/"
-    for text in ["不要打开百度", "打开百度网盘", "打开百度搜索天气", "Safari打开百度", "打开百度后发消息", "打开百度.com"]:
-        assert instant.baidu_homepage(text) is None
+def test_local_model_selects_browser_destination(monkeypatch):
+    from openskydive.server.session import get_provider
 
-
-def test_baidu_background_navigation_is_one_acknowledged_command(monkeypatch):
     NoNetwork(monkeypatch)
+    monkeypatch.setattr("openskydive.server.session.get_provider", get_provider)
+    from openskydive.providers.openai_compatible import OpenAICompatibleProvider
+
+    async def choose(self, messages, **kwargs):
+        assert "浏览器打开ftd管理后台" in messages[-1].content
+        assert "ftd.example.org" in messages[-1].content
+        yield "1"
+
+    monkeypatch.setattr(OpenAICompatibleProvider, "stream", choose)
+    monkeypatch.setattr("openskydive.server.navigation.candidates", lambda text: [("部署平台", "https://ftd.example.org/#/projects")])
 
     async def run():
         async with client("background", provider="rapid-mlx:local", decider="local") as (ws, s):
             s.platform = "macos"
-            s.capabilities.add("chrome.baidu")
-            await send(ws, "input.text.append", text="浏览器打开百度")
+            s.capabilities.add("chrome.navigate")
+            await send(ws, "input.text.append", text="浏览器打开ftd管理后台")
             cmd = (await asyncio.wait_for(until(ws, "computer.commands"), 2))["cmds"][0]
-            assert cmd["line"] == 'open "https://www.baidu.com/"'
+            assert cmd["line"] == 'open "https://ftd.example.org/#/projects"'
+            assert cmd["navigate"]
             await ack(ws, cmd)
             await until(ws, "task.updated", state="done")
 

@@ -11,10 +11,9 @@ import Testing
 
     func executor(_ mode: InputMode, target: String? = nil, opens: Opens) -> Executor {
         let e = Executor(mode: mode, targetApp: target)
+        e.chromePath = { "/Applications/Google Chrome.app" }
         e.resolveOpen = { name in
             switch name.lowercased() {
-            case "https://www.baidu.com/":
-                return .homepage(url: URL(string: name)!, browserPath: "/Applications/Google Chrome.app")
             case "safari": return .app(path: "/Applications/Safari.app")
             case "fixtureapp": return .app(path: "/tmp/FixtureApp.app")
             case "downloads": return .folder(path: "/Homes/me/Downloads")
@@ -30,14 +29,19 @@ import Testing
 
     @Test func homepageHonorsModeAndBrowserScope() {
         let opens = Opens()
-        let cmd = Command.open(target: "https://www.baidu.com/")
-        #expect(executor(.dryRun, opens: opens).execute(cmd, mapping: nil).ok)
-        #expect(!executor(.guide, opens: opens).execute(cmd, mapping: nil).ok)
-        #expect(!executor(.background, target: "Safari", opens: opens).execute(cmd, mapping: nil).ok)
+        let cmd = Command.open(target: "https://portal.example.org/#/projects")
+        let bg = executor(.background, opens: opens)
+        #expect(!bg.execute(cmd, mapping: nil).ok)
+        for unsafe in ["file:///etc/hosts", "javascript:alert(1)", "https://user@test.org", "https://test.org/?key=x"] {
+            #expect(!bg.execute(.open(target: unsafe), mapping: nil, navigate: true).ok)
+        }
+        #expect(executor(.dryRun, opens: opens).execute(cmd, mapping: nil, navigate: true).ok)
+        #expect(!executor(.guide, opens: opens).execute(cmd, mapping: nil, navigate: true).ok)
+        #expect(!executor(.background, target: "Safari", opens: opens).execute(cmd, mapping: nil, navigate: true).ok)
         #expect(opens.calls.isEmpty)
         for mode in [InputMode.background, .drive] {
             let e = executor(mode, target: "Google Chrome", opens: opens)
-            #expect(e.execute(cmd, mapping: nil).ok)
+            #expect(e.execute(cmd, mapping: nil, navigate: true).ok)
         }
         #expect(opens.calls.map(\.1) == [false, true])
     }

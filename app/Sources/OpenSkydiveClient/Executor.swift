@@ -172,7 +172,7 @@ public final class Executor {
 
     // MARK: - Execute
 
-    public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
+    public func execute(_ cmd: Command, mapping: Mapping?, navigate: Bool = false) -> ExecOutcome {
         // Guide never acts: refused before planning, so nothing is posted or held.
         if mode == .guide && !cmd.isGuideSafe {
             return ExecOutcome(ok: false, error: Self.guideRefusal, via: "none")
@@ -180,7 +180,7 @@ public final class Executor {
         if cmd.element != nil {  // only executeElement acts on table ids
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
-        if case .open(let name) = cmd { return open(name) }
+        if case .open(let name) = cmd { return open(name, navigate: navigate) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -459,11 +459,6 @@ public final class Executor {
     /// Name -> app or folder on this Mac (OpenTarget), else a running app by
     /// name or bundle id. Replaceable in tests.
     public var resolveOpen: (String) -> OpenTarget? = { name in
-        // Only this exact public homepage is a web target. Never forward arbitrary schemes or queries.
-        if name == "https://www.baidu.com/", let url = URL(string: name) {
-            guard let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else { return nil }
-            return .homepage(url: url, browserPath: chrome.path)
-        }
         let fm = FileManager.default
         let isFolder: (String) -> Bool = { p in
             var dir: ObjCBool = false
@@ -522,11 +517,25 @@ public final class Executor {
     /// Background opens without bringing anything forward; drive brings it
     /// forward. A session with a target app opens only that app. What the
     /// brain gets back is the kind (app or folder), never another app's name.
-    func open(_ name: String) -> ExecOutcome {
+    var chromePath: () -> String? = {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")?.path
+    }
+
+    func open(_ name: String, navigate: Bool = false) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
         // execute() refuses this first in Guide; kept here too so no path opens an app.
         if mode == .guide { return fail(Self.guideRefusal) }
-        guard let target = resolveOpen(name) else { return fail("open_not_found") }
+        let target: OpenTarget
+        if navigate {
+            guard let url = URL(string: name), ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+                  url.query == nil, !name.contains("\\"), !name.contains("?") else { return fail("invalid_url") }
+            guard let path = chromePath() else { return fail("open_not_found") }
+            target = .homepage(url: url, browserPath: path)
+        } else {
+            guard let resolved = resolveOpen(name) else { return fail("open_not_found") }
+            target = resolved
+        }
         let kind: String
         let appPath: String?
         switch target {

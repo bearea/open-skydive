@@ -438,6 +438,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
     public var frame_seq: UInt32?
     public var element: ElementRef?
     public var calculator: Bool?
+    public var navigate: Bool?
     public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, element: ElementRef? = nil) {
         self.cmd_id = cmdID
         self.line = line

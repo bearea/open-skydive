@@ -199,7 +199,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = OpenSkydive.capabilities
         c.append("calculator.ax")
-        c.append("chrome.baidu")
+        c.append("chrome.navigate")
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -938,7 +938,7 @@ public final class ClientSession {
             guard let self, self.generation == ticket else { return }
             let out = cmd.calculator == true && backend.mode != .dryRun
                 ? backend.calculatorKey(command)
-                : backend.execute(command, mapping: mapping)
+                : backend.execute(command, mapping: mapping, navigate: cmd.navigate == true)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 self.finish(cmd, out)
