@@ -72,7 +72,7 @@ private func step(_ id: String, _ line: String) -> Step {
     TaskBook.update(TaskUpdated(taskID: "2", state: "active", title: "打开日历"),
                     session: "s_a", mode: "background", in: &tasks)
     TaskBook.finishPause(.confirmed, ms: 1301, step: &tasks[1].steps[0])
-    #expect(tasks[0].pauseStatus == nil)
+    #expect(tasks[0].resultStatus == nil)
     #expect(tasks[1].landed)
     #expect(tasks[1].details.first == "豆包转写 214 ms · 指令执行 40 ms · 后台确认 1301 ms")
     let decoded = try JSONDecoder().decode([TaskRecord].self, from: JSONEncoder().encode(tasks))

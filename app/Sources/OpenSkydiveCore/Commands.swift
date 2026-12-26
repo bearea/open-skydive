@@ -300,6 +300,10 @@ public enum CommandParser {
                 return ok(.type(text: text))
             case "app":
                 let parts = text.split(separator: " ", maxSplits: 1)
+                if parts.first == "volume" {
+                    guard parts.count == 2, OutputLevel(String(parts[1])) != nil else { return bad("invalid volume") }
+                    return ok(.app(action: "volume", target: String(parts[1])))
+                }
                 guard parts.count == 2, parts[1].count <= maxOpenChars,
                       ["quit", "close", "minimize", "hide", "restore", "activate", "pause", "play", "next_track", "previous_track", "close_tab"].contains(String(parts[0])),
                       !text.contains("/"), !text.contains(where: { $0.isNewline }) else { return bad("invalid app action") }

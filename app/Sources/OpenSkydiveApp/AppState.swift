@@ -48,9 +48,10 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     }
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var checkingPause: Bool { steps.contains { $0.pauseResult == .pending } }
-    var pauseStatus: String? {
+    var resultStatus: String? {
         if checkingPause { return "正在确认暂停" }
         if steps.contains(where: { $0.pauseResult == .unknown }) { return "未能确认暂停，请检查播放器" }
+        if let last = steps.last, last.via == "coreaudio", last.ok { return last.text }
         if steps.last?.pauseResult == .confirmed { return "音乐已暂停" }
         if steps.last?.pauseResult == .superseded { return "暂停确认已取消" }
         return nil
@@ -939,7 +940,7 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s else { return }
             if t.progress == nil { self.taskUpdated(t) }
             let run = TaskBook.run(session: self.brainSession, task: t.task_id)
-            purple.observe(t, run: run, pauseStatus: self.tasks.first { $0.run == run }?.pauseStatus)
+            purple.observe(t, run: run, resultStatus: self.tasks.first { $0.run == run }?.resultStatus)
         }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
@@ -1467,6 +1468,7 @@ final class AppState: ObservableObject {
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
+        if out.ok, out.via == "coreaudio", let level = out.observed["outputLevel"] { s.text = level }
         if out.pauseCheck != nil {
             s.status = .active
             s.text = "正在确认暂停"
@@ -1483,7 +1485,7 @@ final class AppState: ObservableObject {
             HistoryStore.save(self.tasks)
             let record = self.tasks[i]
             if record.state == "done", let run = record.run {
-                purple.pauseFinished(run: run, status: record.pauseStatus)
+                purple.pauseFinished(run: run, status: record.resultStatus)
             }
         }
     }

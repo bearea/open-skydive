@@ -55,6 +55,7 @@ public struct ExecOutcome: Sendable {
 /// Tracks held keys and buttons and releases them on stop, NACK or crash.
 /// Every posted event carries `OpenSkydive.eventTag`.
 public final class Executor {
+    var outputDevice: () -> VolumeDevice? = { DefaultOutput() }
     var pauseChecks: [pid_t: PauseCheck] = [:]
     public var mode: InputMode
     /// App name or bundle id to aim background input at; nil = the app under the point.

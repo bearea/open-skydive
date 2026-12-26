@@ -915,10 +915,17 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
         }
-        if case .app(let action, let name) = command,
-           (action == "close_tab" ? !config.commandsOnly : catalog?.values.contains(name) != true) {
-            finish(cmd, ExecOutcome(ok: false, error: "unknown_app", via: "none"))
-            return
+        if case .app(let action, let name) = command {
+            let allowed: Bool
+            switch action {
+            case "volume": allowed = config.commandsOnly && config.useLocalAppCatalog && config.targetApp == nil
+            case "close_tab": allowed = config.commandsOnly
+            default: allowed = catalog?.values.contains(name) == true
+            }
+            guard allowed else {
+                finish(cmd, ExecOutcome(ok: false, error: "unknown_app", via: "none"))
+                return
+            }
         }
         if command.element != nil {
             runElement(cmd, command, backend: backend, ticket: ticket)

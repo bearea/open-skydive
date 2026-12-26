@@ -256,7 +256,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     words = ""
   }
 
-  func observe(_ task: TaskUpdated, run: String, pauseStatus: String?) {
+  func observe(_ task: TaskUpdated, run: String, resultStatus: String?) {
     guard task.startedByUser else { return }
     if let progress = task.progress {
       if progressID != run {
@@ -270,7 +270,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
       }
       stage = progress == "Brain · 正在解析指令" ? "Brain 识别中" : progress
     } else if run == progressID && ["done", "stopped"].contains(task.state) {
-      stage = task.state == "done" ? (pauseStatus ?? (["已完成", "Brain"] + models).joined(separator: " · ")) : "已停止"
+      stage = task.state == "done" ? (resultStatus ?? (["已完成", "Brain"] + models).joined(separator: " · ")) : "已停止"
       clearResult?.cancel()
       let item = DispatchWorkItem { [weak self] in
         guard let self, self.progressID == run else { return }

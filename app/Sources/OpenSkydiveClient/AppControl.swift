@@ -51,6 +51,7 @@ extension Executor {
     /// Resolve only installed bundles. Never send a shortcut to whichever app
     /// happens to have focus, and never bypass the app's save confirmation.
     func controlApp(_ requested: String, name: String) -> ExecOutcome {
+        if requested == "volume" { return controlVolume(name) }
         if requested == "close_tab" { return closeChromeTab(name) }
         func failure(_ reason: String) -> ExecOutcome { ExecOutcome(ok: false, error: reason, via: "none") }
         guard mode != .guide else { return failure(Self.guideRefusal) }
