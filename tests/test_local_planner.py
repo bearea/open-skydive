@@ -159,3 +159,13 @@ def test_joint_and_segmented_planning(monkeypatch):
     monkeypatch.delenv("OPENSKYDIVE_QWEN_PLANNING")
     assert model.plan(masked, clauses) == "开甲藏乙"
     assert calls[1:] == [("打开甲", 1), ("收起甲", 1)]
+
+
+def test_power_filter_preserves_app_boundaries_and_music_target():
+    from openskydive.server.deletion import system_power
+    from openskydive.instant import app_action
+
+    assert not system_power('app "restore Boot Camp Assistant"')
+    for text in ("reboot", "sudo reboot", "重启电脑", "turn off the Mac", "shutdown /s"):
+        assert system_power(text)
+    assert app_action("国际象棋播放音乐", {"国际象棋": "Chess"}) is None

@@ -52,10 +52,11 @@ class Planner:
         # fixed system prefix only, never the previous request's prediction.
         parts = []
         for slot, clause in zip(SLOTS, clauses):
-            text = re.sub(r"^(?:请|帮我)?先", "", clause.replace(slot, "甲"))
+            text = re.sub(r"^(?:请|帮我|先)+", "", clause.replace(slot, "甲"))
             # Normalize overlapping verbs (e.g. "取消隐藏" means restore).
             text = re.sub(r"^(?:请)?运行(?=甲)", "启动", text)
             text = re.sub(r"^回到(?=甲)", "切到", text)
+            text = re.sub(r"从最小化状态出来|从程序坞里拉回来", "恢复", text)
             text = re.sub(r"取消隐藏|还原", "恢复", text)
             text = re.sub(r"^(?:开|看|看看|看一下)甲$", "打开甲", text)
             result = self.generate(text, 1)
@@ -144,10 +145,10 @@ def prepare(text, names):
 # A cue authorizes a class of actions, never an app name, URL or keystroke.
 # Resolve overlapping cues before asking the model to disambiguate.
 CUES = {
-    "open": r"打开|启动|运行|想用|开个|开一下|开起来|开出来|开启|开下|拉起|(?:开|看看?|看一下)[甲乙丙丁]$",
-    "activate": r"切|转到|前台|调出|最前|回到|焦点|叫到|带我去|置前|调到|激活|唤起|回去|前面|调回来",
-    "hide": r"收起|隐藏|藏|后台|一边|躲|暂时消失|收一下|收下|搁|消失|收了",
-    "restore": r"恢复|还原|显示|可见|拉回来|拉回|取消隐藏",
+    "open": r"打开|启动|运行|想用|想使用|用一下|开个|开一下|开起来|开出来|开启|开下|拉起|(?:开|看看?|看一下)[甲乙丙丁]$",
+    "activate": r"切|转到|前台|调出|最前|回到|焦点|叫到|带我去|置前|调到|激活|唤起|回去|返回|回[甲乙丙丁]去|前面|调回来",
+    "hide": r"收起|隐藏|藏|后台|一边|一旁|收走|躲|暂时消失|收一下|收下|搁|消失|收了",
+    "restore": r"恢复|还原|复原|重新展示|重新出现|显示|可见|拉回来|拉回|取消隐藏",
     "minimize": r"最小|程序坞|dock|缩到|缩至|任务栏|坞里",
     "close": r"关掉|关上|关闭|关一下|关下|关了",
     "quit": r"退出",
@@ -159,6 +160,9 @@ def allowed(clause):
     if re.search(r"从最小化状态出来|隐藏的.+回来|从程序坞.+回来", evidence):
         evidence = re.sub("最小化|隐藏|程序坞", "恢复", evidence)
     evidence = evidence.replace("正在运行的", "")
+    evidence = re.sub(r"回到原来的大小", "恢复", evidence)
+    if re.search("切|回去", evidence):
+        evidence = evidence.replace("看", "")
     labels = {k for k, v in CUES.items() if re.search(v, evidence)}
     if "restore" in labels and re.search("从|被隐藏|隐藏起来的", clause):
         labels -= {"minimize", "hide"}

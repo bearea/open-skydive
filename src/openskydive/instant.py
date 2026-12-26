@@ -187,7 +187,8 @@ def _media_action(text, names):
     if re.fullmatch(r"(?:我想)?(?:放|播放|来|听|继续放|继续听|接着放|继续播放)(?:点|一首|首|一段|一下)?(?:歌|音乐|歌曲)", text):
         return Intent("app", text=f"play {default}") if default else None
     if m := re.fullmatch(r"(?:用|让|在)?(.+?),?(?:放首歌|放歌|播放音乐|播放歌曲|放音乐|继续放歌|暂停音乐|停止音乐)", text):
-        if target := names.get(m[1]):
+        target = names.get(m[1])
+        if target and re.search("音乐|音樂|music|spotify|酷狗|酷我|汽水|千千|虾米|播放器", m[1] + target, re.I):
             action = "pause" if text.endswith(("暂停音乐", "停止音乐")) else "play"
             return Intent("app", text=f"{action} {target}")
     return None
