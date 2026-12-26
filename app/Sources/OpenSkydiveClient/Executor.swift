@@ -711,3 +711,29 @@ public final class Executor {
         return names
     }
 }
+
+extension Executor {
+    /// These keys can only reach Calculator's own keypad. Never fall back to
+    /// frontmost input if its window is still opening or the mode changed.
+    func calculatorKey(_ command: Command) -> ExecOutcome {
+        func fail() -> ExecOutcome { ExecOutcome(ok: false, error: "calculator_unavailable", via: "none") }
+        guard mode == .background || mode == .drive, case .press(let keys) = command else { return fail() }
+        let ids = ["0":"Zero", "1":"One", "2":"Two", "3":"Three", "4":"Four", "5":"Five",
+                   "6":"Six", "7":"Seven", "8":"Eight", "9":"Nine", "shift+8":"Multiply",
+                   "shift+=":"Add", "-":"Subtract", "/":"Divide", ".":"Decimal",
+                   "escape":"AllClear", "return":"Equals"]
+        guard let id = ids[keys.joined(separator: "+")] else { return fail() }
+        let attempts = id == "AllClear" ? 25 : 3
+        for _ in 0..<attempts {
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").first,
+               let path = app.bundleURL?.path, isTargetApp(path),
+               let window = AXNode.application(pid: app.processIdentifier).windows.first,
+               let button = window.first(maxNodes: 150, where: { $0.identifier == id && $0.role == "AXButton" }) {
+                guard button.enabled, button.perform(kAXPressAction) else { return fail() }
+                return ExecOutcome(ok: true, via: "calculator-ax", postedAt: clock.now())
+            }
+            usleep(40_000)
+        }
+        return fail()
+    }
+}

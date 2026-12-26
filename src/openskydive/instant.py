@@ -110,6 +110,41 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+# Two unsigned operands only. Do not turn a partial match or arbitrary input into keys.
+_CALCULATE = re.compile(
+    r"(?:请|麻烦)?(?:帮我|给我)?(?:打开|使用|用|启动)?(?:计算器|计算机|calculator)"
+    r"[,，]?(?:帮我)?(?:计算一下|计算|算一下|算算|算|求一下)?[:：]?"
+    r"([0-9]{1,12}(?:\.[0-9]{1,6})?)(乘以|乘|除以|加上|加|减去|减|[+*/×÷x-])"
+    r"([0-9]{1,12}(?:\.[0-9]{1,6})?)(?:等于多少|是多少|=)?[。!?？]*",
+    re.I,
+)
+
+
+def calculator(text: str) -> Intent | None:
+    match = _CALCULATE.fullmatch("".join(unicodedata.normalize("NFKC", text).split()))
+    if not match:
+        return None
+    left, op, right = match.groups()
+    op = {"乘以": "*", "乘": "*", "×": "*", "x": "*", "除以": "/", "÷": "/",
+          "加": "+", "加上": "+", "减": "-", "减去": "-"}.get(op.lower(), op)
+    return Intent("calculate", text=left + op + right)
+
+
+def calculation_answer(expression: str) -> str:
+    import operator
+    from decimal import Decimal, localcontext
+
+    left, op, right = re.split(r"([+*/-])", expression)
+    if op == "/" and Decimal(right) == 0:
+        return "除数不能为零"
+    with localcontext() as ctx:
+        ctx.prec = 40
+        result = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}[op](
+            Decimal(left), Decimal(right)
+        )
+        return f"{expression} = {result.normalize():f}"
+
+
 _MAC_LAUNCH = re.compile(
     r"(?:请|麻烦)?(?:帮我|给我)?(?:(?P<ba>把)|(?:打开|启动|切换到|切到)(?:一下)?)"
     r"(?P<app>.+?)(?(ba)打开)[。！]*"
@@ -307,6 +342,9 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return ["press " + "+".join(intent.keys)]
     if k == "type":
         return ["type " + quote(intent.text)]
+    if k == "calculate":
+        keys = {"+": "shift+=", "*": "shift+8"}
+        return ['open "Calculator"', "press escape", *("press " + keys.get(c, c) for c in intent.text), "press return"]
     if k == "open":
         return ["open " + quote(intent.text)]
     if k == "click":

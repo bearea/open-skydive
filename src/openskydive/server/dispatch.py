@@ -152,6 +152,7 @@ class WireSink(Executor):
         self.scripted = scripted
         self.clipboard_said = False
         self.last_open = None
+        self.calculator = False
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -186,6 +187,8 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        if self.calculator and cmd.verb == "press":
+            item["calculator"] = True
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":

@@ -554,3 +554,31 @@ def test_catalog_launch_through_session(monkeypatch):
             assert len(s.acted) == 1
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("text", ["用计算器计算100*100", "打开计算机算一下 100*100", "请打开计算器，计算 100 乘以 100。"])
+def test_calculator_parses_the_whole_task(text):
+    intent = instant.calculator(text)
+    assert intent.text == "100*100"
+    assert instant.calculation_answer(intent.text) == "100*100 = 10000"
+    assert instant.calculator(text + "然后发给小明") is None
+    assert instant.calculator("打开计算机") is None
+
+
+def test_calculator_keys_are_targeted_and_acknowledged(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", provider="rapid-mlx:local", decider="local") as (ws, s):
+            s.platform = "macos"
+            s.capabilities.add("calculator.ax")
+            await send(ws, "input.text.append", text="用计算器计算100*100")
+            for key in ["", "escape", "1", "0", "0", "shift+8", "1", "0", "0", "return"]:
+                cmd = (await asyncio.wait_for(until(ws, "computer.commands"), 2))["cmds"][0]
+                assert cmd["line"] == ("press " + key if key else 'open "Calculator"')
+                assert bool(cmd.get("calculator")) == bool(key)
+                await ack(ws, cmd)
+            assert (await until(ws, "say"))["text"] == "100*100 = 10000"
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())

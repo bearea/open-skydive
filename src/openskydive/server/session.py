@@ -712,7 +712,7 @@ class Session:
             b.hints.append(BACKGROUND_HINT)
         if planning and self.cfg.provider.startswith("rapid-mlx:") and resolve_platform(self.platform) == "macos":
             b.hints.append(
-                "用户说“浏览器”或要求访问网页时，默认使用 Google Chrome，打开时用 open \"Google Chrome\"。用户明确指定其他浏览器或当前标签页时，按用户指定的操作。"
+                "仅在明确要求浏览网页时默认选 Google Chrome。算术用 Calculator，禁止为无关任务打开浏览器。"
                 "macOS 应用名称对照：谷歌浏览器 = Google Chrome，苹果浏览器 = Safari，微信 = WeChat，"
                 "备忘录 = Notes，系统设置 = System Settings。仅在用户要求打开对应应用时使用 open 命令。"
                 "已成功打开目标应用且没有其他任务时用 done 结束，不要重复打开。"
@@ -779,6 +779,9 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if key is None and provider is None and not (self.check_steps or check_steps):
+            if "calculator.ax" in self.capabilities and resolve_platform(self.platform) == "macos":
+                if calculation := instant.calculator(text):
+                    return self.start_instant(text, calculation, mode, decider, user=user)
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app_names=self.app_names
             )
@@ -906,6 +909,7 @@ class Session:
                     raise instant.InstantError("No screen frame yet: OpenSkydive needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
+                b.executor.calculator = intent.kind == "calculate"
                 await self.publish_tasks()
                 await b.raw(lines)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
@@ -925,6 +929,10 @@ class Session:
                 )
                 why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
+            elif intent.kind == "calculate":
+                answer = instant.calculation_answer(intent.text)
+                self.tasks.note(answer, t.id)
+                await self.emit("say", text=answer)
         except instant.InstantError as exc:
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)
