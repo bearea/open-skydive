@@ -1060,19 +1060,19 @@ final class AppState: ObservableObject {
 
     /// Do not let a late microphone callback restart a cancelled listening session.
     private var voiceGeneration = UUID()
-    private var preRoll=[Data]()
+    private var preRoll=[MicrophoneChunk]()
     private var endpoint = VoiceEndpoint()
     private(set) var transcribing = false
     private(set) var voiceReady = false
     var speechActive: Bool { endpoint.speaking }
     private var quietChunks = 0
     private(set) var controlHeld = false
-    private(set) var heldBytes = 0
+    private(set) var heldDuration = 0.0
 
     func beginControlTalk() {
         guard !live, !listening, !waitingForVoice, !transcribing, current == nil else { return }
         controlHeld = true
-        heldBytes = 0
+        heldDuration = 0
         if purple.editing || purple.field.currentEditor() != nil { purple.dismissInput() }
         startListening()
         if !listening && !waitingForVoice { controlHeld = false }
@@ -1089,6 +1089,7 @@ final class AppState: ObservableObject {
         let ticket = voiceGeneration
         mic.stop()
         mic.onChunk = nil
+        mic.onNativeChunk = nil
         mic.onLevel = nil
         DispatchQueue.main.async { [weak self] in
             guard let self, self.voiceGeneration == ticket, self.controlHeld else { return }
@@ -1097,12 +1098,12 @@ final class AppState: ObservableObject {
             self.listening = false
             self.voiceReady = false
             purple.meter = 0
-            self.transcribing = self.heldBytes >= 4800
+            self.transcribing = self.heldDuration >= 0.1
             if self.transcribing {
                 self.session?.endAudio()
             } else {
                 self.session?.cancelAudio()
-                purple.notice = self.heldBytes == 0 ? "麦克风没有返回音频，请检查输入设备" : "录音太短，请再说一次"
+                purple.notice = self.heldDuration == 0 ? "麦克风没有返回音频，请检查输入设备" : "录音太短，请再说一次"
             }
             purple.update()
         }
@@ -1142,29 +1143,41 @@ final class AppState: ObservableObject {
         purple.words="";purple.notice=""
         mic.onLevel = { level in DispatchQueue.main.async { purple.meter = CGFloat(level) } }
         let ticket = voiceGeneration
-        mic.onChunk = { [weak self] chunk in DispatchQueue.main.async {
+        let receive: (MicrophoneChunk?) -> Void = { [weak self] chunk in DispatchQueue.main.async {
             guard let self, self.voiceGeneration == ticket else { return }
+            guard let chunk else {
+                self.stopListening()
+                purple.notice = "麦克风格式不支持直传，请切换输入设备"
+                purple.update()
+                return
+            }
             self.receiveVoice(chunk)
         } }
+        if usesDoubao {
+            mic.onNativeChunk = receive
+        } else {
+            mic.onChunk = { receive(MicrophoneChunk(standard: $0)) }
+        }
         mic.deviceID=chosenMicrophone
         do {try mic.start(); listening=true}
         catch {purple.notice="麦克风不可用";purple.update()}
     }
-    private func sendVoice(_ data:Data){
+    private func sendVoice(_ chunk: MicrophoneChunk) {
         audioSeq &+= 1
-        session?.sendAudio(data,seq:audioSeq)
+        if chunk.native { session?.sendMicrophone(chunk, seq: audioSeq) }
+        else { session?.sendAudio(chunk.data, seq: audioSeq) }
     }
-    private func receiveVoice(_ chunk:Data){
+    private func receiveVoice(_ chunk: MicrophoneChunk) {
         guard listening,status == .connected else{return}
         if controlHeld {
             // Deliberate pauses belong to this recording. Only key-up submits.
-            let first = heldBytes == 0
-            heldBytes += chunk.count
+            let first = heldDuration == 0
+            heldDuration += chunk.duration
             if first { purple.update() }
             sendVoice(chunk)
             return
         }
-        switch endpoint.feedPCM(chunk) {
+        switch endpoint.feedMicrophone(chunk) {
         case .idle:
             preRoll.append(chunk)
             if preRoll.count > 6 { preRoll.removeFirst() }
@@ -1199,6 +1212,7 @@ final class AppState: ObservableObject {
         guard listening, !live else { return }
         listening = false
         mic.onChunk = nil
+        mic.onNativeChunk = nil
         mic.onLevel = nil
         mic.stop()
         // Only a natural pause submits speech. Closing the mic discards its tail.

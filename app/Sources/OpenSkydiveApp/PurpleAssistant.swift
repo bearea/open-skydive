@@ -304,7 +304,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     } else if app.transcribing {
       detail = "正在转写"
     } else if app.controlHeld {
-      detail = app.heldBytes == 0 ? "正在启动麦克风…" : "正在录音，松开发送"
+      detail = app.heldDuration == 0 ? "正在启动麦克风…" : "正在录音，松开发送"
     } else if mic {
       detail = app.speechActive ? "检测到说话声" : (app.voiceReady ? "可以继续说" : "等待说话")
     } else {

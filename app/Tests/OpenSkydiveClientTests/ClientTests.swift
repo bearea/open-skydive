@@ -451,12 +451,12 @@ import Testing
 
     // MARK: Audio with generated buffers
 
-    func sine(_ freq: Double, rate: Double, seconds: Double, amp: Float) -> AVAudioPCMBuffer {
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    func sine(_ freq: Double, rate: Double, seconds: Double, amp: Float, channels: AVAudioChannelCount = 2) -> AVAudioPCMBuffer {
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)!
         let n = AVAudioFrameCount(rate * seconds)
         let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: n)!
         b.frameLength = n
-        for ch in 0..<2 {
+        for ch in 0..<Int(channels) {
             let p = b.floatChannelData![ch]
             for i in 0..<Int(n) { p[i] = amp * Float(sin(2 * .pi * freq * Double(i) / rate)) }
         }
@@ -517,6 +517,27 @@ import Testing
             #expect(pcm.frameLength == 1024)
             #expect(pcm.format.sampleRate == rate)
             #expect(pcm.floatChannelData?[0][512] == 0.25)
+        }
+    }
+
+    @Test func nativeFloatMicIsBitExactAcrossCallbacks() throws {
+        for rate in [24000, 48000] {
+            let mic = MicStreamer()
+            var chunks = [MicrophoneChunk]()
+            mic.onNativeChunk = { if let c = $0 { chunks.append(c) } }
+            mic.onChunk = { _ in Issue.record("unexpected conversion") }
+            var source = Data()
+            for _ in 0..<4 {
+                let buffer = sine(250, rate: Double(rate), seconds: 0.03, amp: 0.4, channels: 1)
+                let p = try #require(buffer.floatChannelData?[0])
+                source.append(Data(bytes: p, count: Int(buffer.frameLength) * 4))
+                mic.handle(buffer)
+            }
+            #expect(chunks.count == 3)
+            #expect(chunks.allSatisfy { $0.rate == rate && $0.width == 4 && $0.duration == 0.04 })
+            #expect(chunks.reduce(Data()) { $0 + $1.data }.elementsEqual(source))
+            #expect(chunks.first?.packet.prefix(3) == Data([UInt8(rate >> 8), UInt8(rate & 255), 4]))
+            #expect(mic.converter == nil)
         }
     }
 

@@ -402,6 +402,10 @@ public final class ClientSession {
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
+    public func sendMicrophone(_ chunk: MicrophoneChunk, seq: UInt32) {
+        connection.send(media: MediaFrame(kind: .microphone, ts: clock.now(), seq: seq, payload: chunk.packet))
+    }
+
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.

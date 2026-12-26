@@ -1,6 +1,7 @@
 import Foundation
+import OpenSkydiveClient
 
-/// One 40 ms observation per 24 kHz PCM chunk. A pause ends an utterance,
+/// One 40 ms observation per microphone chunk. A pause ends an utterance,
 /// not the user's continuous microphone session.
 struct VoiceEndpoint {
     enum Event { case idle, begin, append, finish }
@@ -16,20 +17,29 @@ struct VoiceEndpoint {
     // Look for repeated pitch periods in the speech band. A sustained low
     // rumble, broadband hiss or one keyboard impulse shouldn't hold the mic.
     mutating func feedPCM(_ chunk: Data) -> Event {
+        feedMicrophone(MicrophoneChunk(standard: chunk))
+    }
+
+    mutating func feedMicrophone(_ chunk: MicrophoneChunk) -> Event {
         var signal = [Double]()
-        signal.reserveCapacity(chunk.count / 6)
+        signal.reserveCapacity(320)
         var low = 0.0, low2 = 0.0, energy = 0.0, crossings = 0
-        chunk.withUnsafeBytes { bytes in
-            let pcm = bytes.bindMemory(to: Int16.self)
-            for i in stride(from: 0, to: pcm.count - 2, by: 3) {
-                let sample = (Double(pcm[i]) + Double(pcm[i+1]) + Double(pcm[i+2])) / 98304
-                low += 0.14 * (sample - low)
-                low2 += 0.14 * (sample - low - low2)
-                let x = sample - low - low2
-                if let previous = signal.last, (x > 0) != (previous > 0) { crossings += 1 }
-                signal.append(x)
-                energy += x * x
-            }
+        var phase = 0, count = 0, sum = 0.0
+        // Observe pitch at 8 kHz regardless of the original frame rate.
+        chunk.forEachSample { value in
+            sum += value
+            count += 1
+            phase += 8000
+            guard phase >= chunk.rate else { return }
+            phase -= chunk.rate
+            let sample = sum / Double(count)
+            sum = 0; count = 0
+            low += 0.14 * (sample - low)
+            low2 += 0.14 * (sample - low - low2)
+            let x = sample - low - low2
+            if let previous = signal.last, (x > 0) != (previous > 0) { crossings += 1 }
+            signal.append(x)
+            energy += x * x
         }
         let rms = sqrt(energy / Double(max(1, signal.count)))
         var voiced = false

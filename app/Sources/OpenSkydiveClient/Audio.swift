@@ -127,7 +127,40 @@ public final class MicrophonePermission: ObservableObject {
     }
 }
 
-/// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
+/// Native samples, never converted for transmission. The endpoint detector
+/// reads a separate low-rate envelope and never modifies the input.
+public struct MicrophoneChunk {
+    public let data: Data
+    public let rate: Int
+    public let width: Int
+    public let native: Bool
+
+    public init(standard data: Data) {
+        self.data = data; rate = 24000; width = 2; native = false
+    }
+
+    init(data: Data, rate: Int, width: Int) {
+        self.data = data; self.rate = rate; self.width = width; native = true
+    }
+
+    var packet: Data {
+        Data([UInt8(rate >> 8), UInt8(rate & 255), UInt8(width)]) + data
+    }
+
+    public var duration: Double { Double(data.count) / Double(rate * width) }
+
+    public func forEachSample(_ body: (Double) -> Void) {
+        data.withUnsafeBytes { bytes in
+            if width == 4 {
+                for sample in bytes.bindMemory(to: Float.self) { body(Double(sample)) }
+            } else {
+                for sample in bytes.bindMemory(to: Int16.self) { body(Double(sample) / 32768) }
+            }
+        }
+    }
+}
+
+/// Microphone -> 40 ms chunks. Starting it opens the mic (and may
 /// prompt for permission); nothing starts it until the user holds the talk key.
 public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let samples = DispatchQueue(label: "LocalSkydive.mic.samples")
@@ -137,6 +170,10 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
     var converter: PCMConverter?
     var chunker = PCMChunker()
     public var onChunk: ((Data) -> Void)?
+    public var onNativeChunk: ((MicrophoneChunk?) -> Void)?
+    private var nativePending = Data()
+    private var nativeRate = 0, nativeWidth = 0
+    private var invalidNative = false
     public var onLevel: ((Double) -> Void)?
     public private(set) var running = false
     /// Core Audio device to open; nil = the system default input.
@@ -162,6 +199,9 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         capture.addOutput(output)
         converter = nil
         chunker = PCMChunker()
+        nativePending.removeAll()
+        nativeRate = 0
+        invalidNative = false
         received = false
         output.setSampleBufferDelegate(self, queue: samples)
         capture.startRunning()
@@ -184,6 +224,10 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         self.output = nil
         self.capture = nil
         running = false
+        if !nativePending.isEmpty && !invalidNative {
+            onNativeChunk?(MicrophoneChunk(data: nativePending, rate: nativeRate, width: nativeWidth))
+            nativePending.removeAll()
+        }
         if let tail = chunker.flush() { onChunk?(tail) }
         if !received { NSLog("Local Skydive: microphone stopped without PCM") }
     }
@@ -211,8 +255,35 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         return pcm
     }
 
+    private func deliverNative(_ buf: AVAudioPCMBuffer, to send: (MicrophoneChunk?) -> Void) {
+        guard !invalidNative else { return }
+        let rate = Int(buf.format.sampleRate)
+        let width = buf.format.commonFormat == .pcmFormatFloat32 ? 4 : 2
+        guard [8000,12000,16000,24000,48000].contains(rate), buf.format.channelCount == 1,
+              buf.format.commonFormat == .pcmFormatInt16 || buf.format.commonFormat == .pcmFormatFloat32,
+              nativeRate == 0 || (nativeRate == rate && nativeWidth == width),
+              let ptr = buf.audioBufferList.pointee.mBuffers.mData else {
+            invalidNative = true
+            send(nil)
+            return
+        }
+        nativeRate = rate
+        nativeWidth = width
+        nativePending.append(ptr.assumingMemoryBound(to: UInt8.self), count: Int(buf.frameLength) * width)
+        let size = rate / 25 * width
+        while nativePending.count >= size {
+            let chunk = MicrophoneChunk(data: Data(nativePending.prefix(size)), rate: rate, width: width)
+            nativePending.removeFirst(size)
+            var power = 0.0
+            chunk.forEachSample { power += $0 * $0 }
+            onLevel?(min(1, max(0, 1 + log10(max(1e-10, power / Double(rate / 25))) / 5)))
+            send(chunk)
+        }
+    }
+
     /// Public so tests can feed generated buffers without a microphone.
     public func handle(_ buf: AVAudioPCMBuffer) {
+        if let send = onNativeChunk { deliverNative(buf, to: send); return }
         if buf.format.commonFormat == .pcmFormatInt16, buf.format.sampleRate == 24000,
            buf.format.channelCount == 1, let channel = buf.int16ChannelData?[0] {
             converter = nil
