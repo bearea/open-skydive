@@ -250,6 +250,34 @@ def close_tab(text):
     return instant.Intent("app", text="close_tab " + title)
 
 
+def indexed_page(text):
+    from .site_index import index, page_for
+    from .navigation import _PROFILE
+    text = re.sub(r"^(?:请|帮我)(?=打开|访问)", "", text.strip().rstrip("。！!"))
+    match = re.fullmatch(r"(?:打开|访问)?(.{2,60})", text)
+    if match and (text.startswith(("打开", "访问")) or "的" in text) and not re.search(r"不要|别|关闭|退出|关掉|删除|[？?]", text):
+        page = page_for(match[1], index(_PROFILE).read())
+        if page and (text.startswith(("打开", "访问")) or len(match[1]) >= 4 and (match[1] == page.title or "的" in match[1] and page.host.startswith(match[1].split("的")[0].lower() + "."))):
+            return instant.Intent("website", text=page.url)
+    return None
+
+
+def split_media_launch(text, names):
+    """Dictation sometimes joins a complete playback request to the next launch."""
+    for match in re.finditer(r"(?:浏览器)?打开", text):
+        first = text[:match.start()].rstrip(" 。")
+        if first and playback(first, names):
+            return first + "，" + text[match.start():]
+    return text
+
+
+def playback(text, names):
+    command = instant.app_action(text, names)
+    if command and command.text.partition(" ")[0] in {"play", "pause", "next_track", "previous_track"}:
+        return command
+    return None
+
+
 def resolve(text, names, calculator=False, previous=None, *, proposals=None):
     """Return a complete, ordered list of typed tools or nothing. Runs on the MLX worker."""
     from .intent_router import browser_request, preview, repeated_site, website
@@ -285,7 +313,9 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
     mixed_web = any(tabs) or any(browser_request(part) for part in parts)
     if "它" in text and len(parts) > 1:
         names = {k: v for k, v in names.items() if k != "它"}
-    prepared = None if mixed_web else prepare(text, names)
+    parts = [re.sub(r"^(?:请|帮我)?先", "", part.strip()) for part in parts] if len(parts) > 1 else parts
+    media = [playback(part, names) for part in parts] if len(parts) > 1 else [None]
+    prepared = None if mixed_web or any(media) else prepare(text, names)
     if prepared and len(prepared[1]) == len(parts):
         if proposals and prepared == proposals[0]:
             _, prediction, guesses = proposals
@@ -323,21 +353,14 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
         fast = preview(text, names)
         if fast and fast.kind == "website":
             return "本地网站", [fast]
-        from .site_index import index, page_for
-        from .navigation import _PROFILE
-        match = re.fullmatch(r"(?:请|帮我)?(?:打开|访问)?(.{2,60})", text.strip().rstrip("。！!"))
-        if match and (text.startswith(("打开", "访问")) or "的" in text) and not re.search(r"不要|别|关闭|退出|关掉|删除|[？?]", text):
-            page = page_for(match[1], index(_PROFILE).read())
-            if page and (text.startswith(("打开", "访问")) or len(match[1]) >= 4 and (match[1] == page.title or "的" in match[1] and page.host.startswith(match[1].split("的")[0].lower() + "."))):
-                return "本地网站", [instant.Intent("website", text=page.url)]
-        return None
+        page = indexed_page(text)
+        return ("本地网站", [page]) if page else None
     # Mixed plans use existing parsers for arguments. No free-form model output
     # can become a URL, arithmetic expression, app identifier or key sequence.
     steps = []
     modeled = False
-    for part, tab in zip(parts, tabs):
-        part = re.sub(r"^(?:请|帮我)?先", "", part.strip())
-        intent = tab or (instant.calculator(part) if calculator else None)
+    for part, tab, player in zip(parts, tabs, media):
+        intent = player or tab or (instant.calculator(part) if calculator else None)
         if not intent and browser_request(part):
             intent = website(part)
             if not intent:
@@ -350,6 +373,11 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
                 prior = steps[-1]
                 target = prior.text if prior.kind == "open" else prior.text.partition(" ")[2]
                 names = {**names, "它": target}
+            if target := instant.installed_app(part, names):
+                intent = instant.Intent("open", text=target)
+            else:
+                intent = instant.app_action(part, names)
+        if not intent:
             candidate = prepare(part, names)
             if candidate and len(candidate[1]) == 1:
                 result = app_steps(candidate)
@@ -357,8 +385,10 @@ def resolve(text, names, calculator=False, previous=None, *, proposals=None):
                     return None
                 intent = result[0]
                 modeled = True
-            else:
-                intent = instant.app_action(part, names)
+            elif part.startswith(("打开", "访问", "请打开", "帮我打开")):
+                intent = indexed_page(part)
+                if not intent:
+                    raise WebsiteNotFound
         if not intent:
             return None
         steps.append(intent)

@@ -73,6 +73,7 @@ def predict(masked, clauses):
 
 
 def resolve(text, names, calculator=False, previous=None, *, platform="macos", last_scroll=None, now=0):
+    text = lp.split_media_launch(text, names)
     masked, targets, clauses = inputs(text, names)
     bge = _embeddings.submit(timed, rank, clauses, targets)
     brain = _rules.submit(timed, direct, text, names, calculator, platform, last_scroll, now)

@@ -57,3 +57,26 @@ def test_fallback_uses_existing_ranking(monkeypatch):
     assert pi.resolve("请帮忙运行微信吧", {"微信": "WeChat"}) == (
         "BGE", [pi.instant.Intent("open", text="WeChat")]
     )
+
+
+@pytest.mark.parametrize("join", ["，然后", "同时", " ", "", "。", "，"])
+def test_playback_and_indexed_page(monkeypatch, join):
+    from types import SimpleNamespace
+    from openskydive.server import site_index
+
+    names = {"qq音乐": "QQMusic", "音乐": "QQMusic"}
+    page = SimpleNamespace(url="https://example.org/watch")
+    monkeypatch.setattr(site_index, "index", lambda _: SimpleNamespace(read=lambda: [page]))
+    monkeypatch.setattr(site_index, "page_for", lambda q, pages: pages[0] if q == "视频中心" else None)
+    monkeypatch.setattr(pi, "predict", lambda *_: "")
+    monkeypatch.setattr(pi, "rank", lambda *_: [])
+    _, steps = pi.resolve(f"放音乐{join}打开视频中心。", names)
+    assert [(step.kind, step.text) for step in steps] == [
+        ("app", "play QQMusic"), ("website", page.url)
+    ]
+
+
+def test_mixed_playback_and_app_use_distinct_tools():
+    names = {"qq音乐": "QQMusic", "音乐": "QQMusic", "微信": "WeChat"}
+    _, steps = pi.lp.resolve("放音乐然后打开微信", names)
+    assert [(step.kind, step.text) for step in steps] == [("app", "play QQMusic"), ("open", "WeChat")]
