@@ -27,6 +27,8 @@ def test_grounded_semantic_action_preserves_requested_mode(monkeypatch, mode):
         calls.append(text)
         return instant.Intent("app", text="hide WeChat")
 
+    from openskydive.server import local_planner
+    monkeypatch.setattr(local_planner, "app_steps", lambda _: None)
     monkeypatch.setattr(intent_router, "preview", predict)
 
     async def run():

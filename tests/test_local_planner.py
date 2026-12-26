@@ -179,3 +179,11 @@ def test_site_name_prefers_matching_local_homepage(monkeypatch):
     monkeypatch.setattr(navigation, "candidates", lambda _: [
         ("Messages", "https://message.example.org/"), ("Home", "https://www.example.org/")])
     assert intent_router.website("浏览器打开example网站").text == "https://www.example.org/"
+
+
+def test_grounded_colloquial_request_prefers_planner(monkeypatch):
+    monkeypatch.setattr(lp, "planner", lambda: SimpleNamespace(plan=lambda *_: "缩甲"))
+    monkeypatch.setattr(intent_router, "preview", lambda *_: pytest.fail("unnecessary fallback"))
+    source, steps = lp.resolve("帮忙把计算器缩到最下面", NAMES)
+    assert source == "Qwen3-0.6B Planner"
+    assert steps[0].text == "minimize Calculator"

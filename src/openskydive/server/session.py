@@ -1084,6 +1084,8 @@ class Session:
 
         loop = asyncio.get_running_loop()
         stages = asyncio.Queue()
+        started = loop.time()
+        model_stages = []
 
         def report(stage):
             loop.call_soon_threadsafe(stages.put_nowait, stage)
@@ -1093,7 +1095,12 @@ class Session:
         result.add_done_callback(lambda _: stages.put_nowait(None))
         try:
             while (stage := await stages.get()) is not None:
+                if stage.startswith("Qwen3-0.6B · "):
+                    model_stages.append(stage.split(" · ", 1)[1])
                 await self.report_stage(t, stage)
+            if model_stages:
+                elapsed = (loop.time() - started) * 1000
+                self.tasks.note(f"Qwen3-0.6B · {'、'.join(model_stages)} · 路由总耗时 {elapsed:.1f} ms", t.id)
             return await result
         finally:
             result.cancel()

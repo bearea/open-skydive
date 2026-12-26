@@ -279,23 +279,33 @@ def resolve(text, names, calculator=False, previous=None):
             raise WebsiteNotFound
         return "本地网站", [destination]
     mixed_web = any(tabs) or any(browser_request(part) for part in parts)
-    if len(parts) == 1:
-        fast = preview(text, names)
-        if fast and fast.kind == "website":
-            return "本地网站", [fast]
-    else:
-        fast = None
     if "它" in text and len(parts) > 1:
         names = {k: v for k, v in names.items() if k != "它"}
     prepared = None if mixed_web else prepare(text, names)
     if prepared and len(prepared[1]) == len(parts):
-        if fast and len(prepared[1]) == 1:
-            action = "open" if fast.kind == "open" else fast.text.partition(" ")[0]
-            if consistent(action, prepared[0]):
-                return "BGE", [fast]
-        steps = app_steps(prepared)
-        return ("Qwen3-0.6B Planner", steps) if steps else None
+        # Exact commands have already returned from Session.start. Give the
+        # local planner first choice on grounded, conversational phrasing.
+        unavailable = None
+        try:
+            steps = app_steps(prepared)
+        except (ImportError, OSError, RuntimeError) as exc:
+            unavailable = exc
+            steps = None
+        if steps:
+            return "Qwen3-0.6B Planner", steps
+        if len(parts) == 1:
+            fast = preview(text, names)
+            if fast and fast.kind != "website":
+                action = "open" if fast.kind == "open" else fast.text.partition(" ")[0]
+                if consistent(action, prepared[0]):
+                    return "BGE", [fast]
+        if unavailable:
+            raise unavailable
+        return None
     if len(parts) == 1:
+        fast = preview(text, names)
+        if fast and fast.kind == "website":
+            return "本地网站", [fast]
         from .site_index import index, page_for
         from .navigation import _PROFILE
         match = re.fullmatch(r"(?:请|帮我)?(?:打开|访问)?(.{2,60})", text.strip().rstrip("。！!"))
