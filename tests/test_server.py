@@ -671,3 +671,32 @@ def test_whisper_preview_never_starts_a_task(monkeypatch):
         assert s.emit.await_count == 2
 
     asyncio.run(run())
+
+
+def test_overlapping_audio_and_text_do_not_replace_the_active_task():
+    from unittest.mock import AsyncMock
+
+    async def run():
+        s = Session(Config(stt="fake:search"))
+        s.emit = AsyncMock()
+        s.start = AsyncMock()
+        s.acting = True
+        pcm = b"\x00\x10\x00\xf0" * 8000
+        await s.listen(pcm)
+        assert s.emit.await_args.kwargs["code"] == "busy"
+        await s.receive(json.dumps({"type": "input.text.append", "data": {"text": "next"}}))
+        assert s.emit.await_args.kwargs["code"] == "busy"
+        s.transcription = asyncio.get_running_loop().create_future()
+        s.audio.extend(pcm)
+        await s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
+        assert not s.audio and s.emit.await_args.kwargs["code"] == "busy"
+        s.start.assert_not_awaited()
+        s.transcription.cancel()
+        s.acting = False
+        await s.listen(pcm)
+        s.start.assert_awaited_once_with("search", user=True)
+
+    asyncio.run(run())
+
+
+

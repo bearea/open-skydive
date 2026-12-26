@@ -442,6 +442,9 @@ class Session:
                 # a task runs (a new task would only be refused as busy).
                 await self.stop()
                 return
+            if self.turn_busy():
+                await self.emit("error", code="busy", message="任务仍在执行，这句未执行。可连按两次 Esc 停止。")
+                return
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
@@ -498,15 +501,19 @@ class Session:
                     return
                 if self.transcription and not self.transcription.done():
                     self.audio.clear()
-                    raise ValueError("busy")
+                    await self.emit("error", code="busy", message="上一句仍在转写，请稍后重说。")
+                    return
                 if not self.audio:
-                    raise ValueError("missing audio or busy")
+                    return
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
                 self.audio.clear()
             case "input.text.append":
+                if self.turn_busy() or (self.transcription and not self.transcription.done()):
+                    await self.emit("error", code="busy", message="上一条指令尚未结束，新指令未执行。")
+                    return
                 self.request_pointer = _point(d.get("pointer"))
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
@@ -681,6 +688,7 @@ class Session:
                 "macOS 应用名称对照：谷歌浏览器 = Google Chrome，苹果浏览器 = Safari，微信 = WeChat，"
                 "备忘录 = Notes，系统设置 = System Settings。仅在用户要求打开对应应用时使用 open 命令。"
                 "已成功打开目标应用且没有其他任务时用 done 结束，不要重复打开。"
+                "需要打开指定网页时，若不知道网址且屏幕上没有对应入口，用 say 询问用户网址，不要猜测。"
             )
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
