@@ -69,12 +69,47 @@ struct MacAppCatalog {
         return url.appendingPathComponent(relative)
     }
 
-    static func localizedNames(in inner: URL) -> [String] {
-        let strings = inner.appendingPathComponent("zh-Hans.lproj/InfoPlist.strings")
-        guard let data = try? Data(contentsOf: strings),
-              let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return [] }
-        return ["CFBundleDisplayName", "CFBundleName"].compactMap { values[$0] as? String }
+    // App metadata spans legacy .strings files and newer macOS .loctable
+    // dictionaries. Cache only localized names, never the list of installed apps.
+    private static let localizedCache = NSCache<NSString, NSArray>()
+
+    static func localizedNames(in resources: URL) -> [String] {
+        func chinese(_ locale: String) -> Bool {
+            let tag = locale.lowercased().replacingOccurrences(of: "_", with: "-")
+            return tag == "zh" || tag.hasPrefix("zh-") || tag.hasSuffix("chinese")
+        }
+        func values(_ url: URL) -> [String: Any] {
+            guard let data = try? Data(contentsOf: url),
+                  let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { return [:] }
+            return dict
+        }
+        var names = Set<String>()
+        func collect(_ dict: [String: Any]) {
+            for field in ["CFBundleDisplayName", "CFBundleName"] {
+                if let name = dict[field] as? String, name.unicodeScalars.contains(where: { $0.properties.isIdeographic }) {
+                    names.insert(name)
+                }
+            }
+        }
+        for (locale, entry) in values(resources.appendingPathComponent("InfoPlist.loctable")) where chinese(locale) {
+            if let dict = entry as? [String: Any] { collect(dict) }
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: resources.path)) ?? []
+        for file in files where file.hasSuffix(".lproj") && chinese(String(file.dropLast(6))) {
+            collect(values(resources.appendingPathComponent(file + "/InfoPlist.strings")))
+        }
+        return names.sorted()
+    }
+
+    private static func chineseNames(_ bundle: Bundle, in resources: URL) -> [String] {
+        let version = bundle.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        let modified = try? bundle.bundleURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let key = "\(resources.path)|\(version)|\(modified?.timeIntervalSince1970 ?? 0)" as NSString
+        if let cached = localizedCache.object(forKey: key) as? [String] { return cached }
+        let names = localizedNames(in: resources)
+        localizedCache.setObject(names as NSArray, forKey: key)
+        return names
     }
 
     static func installed() -> MacAppCatalog {
@@ -96,11 +131,13 @@ struct MacAppCatalog {
         return MacAppCatalog(urls.compactMap { url in
             guard let bundle = Bundle(url: url), bundle.executableURL != nil else { return nil }
             var names = [fm.displayName(atPath: url.path)]
-            if let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
-                names.append(display)
+            for field in ["CFBundleDisplayName", "CFBundleName"] {
+                if let display = bundle.object(forInfoDictionaryKey: field) as? String { names.append(display) }
+                if let raw = bundle.infoDictionary?[field] as? String,
+                   raw.unicodeScalars.contains(where: { $0.properties.isIdeographic }) { names.append(raw) }
             }
-            if let inner = wrappedBundle(url) {
-                names += localizedNames(in: inner)
+            if let resources = wrappedBundle(url) ?? bundle.resourceURL {
+                names += chineseNames(bundle, in: resources)
             }
             // The embedded command-line helper has no window of its own.
             if url.lastPathComponent == "ChatGPT.app",

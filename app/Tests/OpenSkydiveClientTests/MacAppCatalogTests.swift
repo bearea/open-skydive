@@ -69,3 +69,17 @@ func verifyInstalledAppCatalog() throws {
     #expect(catalog.names["chat"] == "Chat")
     #expect(MacAppCatalog.wrappedBundle(desktop) == nil)
 }
+
+@Test func chineseCatalogReadsTraditionalAndSimplifiedResources() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let locale = root.appendingPathComponent("zh_CN.lproj")
+    try FileManager.default.createDirectory(at: locale, withIntermediateDirectories: true)
+    try #""CFBundleName" = "测试程序";"#.write(to: locale.appendingPathComponent("InfoPlist.strings"),
+                                         atomically: true, encoding: .utf8)
+    let table = ["zh-Hant": ["CFBundleDisplayName": "測試程式", "Unrelated": "忽略"],
+                 "ja": ["CFBundleName": "無関係"]]
+    try PropertyListSerialization.data(fromPropertyList: table, format: .binary, options: 0)
+        .write(to: root.appendingPathComponent("InfoPlist.loctable"))
+    #expect(Set(MacAppCatalog.localizedNames(in: root)) == ["测试程序", "測試程式"])
+}
