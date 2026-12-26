@@ -34,3 +34,12 @@ Choose On this Mac for transcription. Leave cloud Live mode off.
 The MLX child binds to loopback with a per-launch token. Brain starts through the
 native disclosure flow. Approve screen recording, microphone and accessibility
 in macOS as needed. Test in Dry run before enabling computer actions.
+
+## 本机签名与系统授权
+
+使用 `bash scripts/install-local-live` 安装和升级。安装脚本通过
+`app/scripts/local-identity.sh` 复用同一份本机签名，避免每次临时签名改变应用身份。
+从临时签名迁移时，macOS 可能要求重新授予录屏、辅助功能和麦克风权限。
+
+升级时请保留 `~/Library/Keychains/openskydive-signing.keychain-db` 和
+`~/Library/Application Support/OpenSkydive/signing-keychain.pass`。两者仅供本机使用，请勿上传。

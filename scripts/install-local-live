@@ -42,7 +42,21 @@ find "$runtime" -name __pycache__ -type d -prune -exec rm -rf {} +
 export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1
 "$runtime/.venv/bin/python" -IB -m openskydive.cli serve --help >/dev/null
 "$runtime/.vision/bin/python" -c 'import mlx_vlm'
-codesign --force --sign - "$app/.."
+keychains() { security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//'; }
+# Set the search list to the paths on stdin, each one argument (never eval).
+set_keychains() {
+  set --
+  while IFS= read -r kc; do
+    [ -n "$kc" ] && set -- "$@" "$kc"
+  done
+  security list-keychains -d user -s "$@"
+}
+old_keychains="$(keychains)"
+trap 'printf "%s\n" "$old_keychains" | set_keychains' EXIT
+identity="$(app/scripts/local-identity.sh)"
+keychain="$HOME/Library/Keychains/openskydive-signing.keychain-db"
+printf '%s\n%s\n' "$old_keychains" "$keychain" | set_keychains
+codesign --keychain "$keychain" --force --timestamp=none --sign "$identity" "$app/.."
 codesign --verify --strict "$app/.."
 if [[ "${STAGE_ONLY:-0}" == 1 ]]; then
   echo "$stage" >.scratch/native-stage
