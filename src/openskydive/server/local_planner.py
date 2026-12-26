@@ -127,7 +127,7 @@ def prepare(text, names):
         start = m.end()
     pieces.append(s[start:])
     rest = ''.join(pieces)
-    if re.search(r"[甲乙丙丁<>]|[a-z0-9]|[。！!]|聊天|定位|发一|转账|支付|文档|截图|输入|写|天气|访问|点击|运行中|仍然|还在|重装|一会儿", rest.replace("dock", "")):
+    if re.search(r"[甲乙丙丁<>]|[a-z0-9]|[。！!]|聊天|定位|转账|支付|文档|截图|输入|访问|点击", rest.replace("dock", "")):
         return None
     masked = ''.join(part + SLOTS[i] for i, part in enumerate(pieces[:-1])) + pieces[-1]
     # One explicitly named app per operation. Never truncate a compound request.
@@ -142,54 +142,36 @@ def prepare(text, names):
     return masked, targets, clauses
 
 
-# A cue authorizes a class of actions, never an app name, URL or keystroke.
-# Resolve overlapping cues before asking the model to disambiguate.
-CUES = {
-    "open": r"打开|启动|运行|想用|想使用|用一下|开个|开一下|开起来|开出来|开启|开下|拉起|(?:开|看看?|看一下)[甲乙丙丁]$",
-    "activate": r"切|转到|前台|调出|最前|回到|焦点|叫到|带我去|置前|调到|激活|唤起|回去|返回|回[甲乙丙丁]去|前面|调回来",
-    "hide": r"收起|隐藏|藏|后台|一边|一旁|收走|躲|暂时消失|收一下|收下|搁|消失|收了",
-    "restore": r"恢复|还原|复原|重新展示|重新出现|显示|可见|拉回来|拉回|取消隐藏",
-    "minimize": r"最小|程序坞|dock|缩到|缩至|任务栏|坞里",
-    "close": r"关掉|关上|关闭|关一下|关下|关了",
-    "quit": r"退出",
-}
+def consistent(action, clause):
+    # Closing a window and quitting a process require explicit, distinct intent.
+    if ("退出" in clause) != (action == "quit"):
+        return False
+    close = re.search(r"关掉|关上|关闭|关一下|关下|关了|^关[甲乙丙丁]", clause)
+    if bool(close) != (action == "close"):
+        return False
+    # Reject a contradiction with an exact application command, but do not
+    # require colloquial requests to match a second vocabulary of action cues.
+    from .intent_router import view_target
 
-
-def allowed(clause):
-    evidence = clause.replace("取消隐藏", "恢复").replace("退出运行", "退出")
-    if re.search(r"从最小化状态出来|隐藏的.+回来|从程序坞.+回来", evidence):
-        evidence = re.sub("最小化|隐藏|程序坞", "恢复", evidence)
-    evidence = evidence.replace("正在运行的", "")
-    evidence = re.sub(r"回到原来的大小", "恢复", evidence)
-    if re.search("切|回去", evidence):
-        evidence = evidence.replace("看", "")
-    labels = {k for k, v in CUES.items() if re.search(v, evidence)}
-    if "restore" in labels and re.search("从|被隐藏|隐藏起来的", clause):
-        labels -= {"minimize", "hide"}
-    return labels.pop() if len(labels) == 1 else None
+    names = {slot: "target" for slot in SLOTS}
+    direct = instant.app_action(clause, names)
+    if direct:
+        return direct.text.partition(" ")[0] == action
+    if view_target(clause, names) or instant.installed_app(clause, names):
+        return action == "open"
+    return True
 
 
 def app_steps(prepared):
     masked, targets, clauses = prepared
-    cues = [allowed(c) for c in clauses]
-    if not all(cues):
-        return None
     prediction = planner().plan(masked, clauses)
     if len(prediction) != 2 * len(targets) or prediction[1::2] != SLOTS[:len(targets)]:
         return None
     steps = []
-    for symbol, target, cue, clause in zip(prediction[::2], targets, cues, clauses):
+    for symbol, target, clause in zip(prediction[::2], targets, clauses):
         action = ACTIONS.get(symbol)
-        if not action or action != cue:
-            # Never let a mismatched prediction close or quit an application.
-            if len(targets) == 1 or action in (None, "close", "quit") or cue in ("close", "quit"):
-                return None
-            from .intent_router import router
-
-            guess = router().rank(re.sub("[甲乙丙丁]", "应用", clause), target)
-            if not guess.confident or guess.action != cue:
-                return None
-            action = guess.action
+        if not action or not consistent(action, clause):
+            return None
         steps.append(instant.Intent("open", text=target) if action == "open"
                      else instant.Intent("app", text=f"{action} {target}"))
     return steps
@@ -220,7 +202,7 @@ def resolve(text, names, calculator=False, previous=None):
     if prepared and len(prepared[1]) == len(parts):
         if fast and len(prepared[1]) == 1:
             action = "open" if fast.kind == "open" else fast.text.partition(" ")[0]
-            if action == allowed(prepared[0]):
+            if consistent(action, prepared[0]):
                 return "BGE", [fast]
         steps = app_steps(prepared)
         return ("Qwen3-0.6B Planner", steps) if steps else None

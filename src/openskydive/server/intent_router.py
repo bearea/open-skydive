@@ -24,12 +24,10 @@ EXAMPLES = {
 # BGE cannot reliably distinguish the scope of negation, secondary actions,
 # account actions or reported speech. Do not infer an OS action on those.
 UNSUPPORTED = re.compile(
-    r"[勿没不别且和或,;?]|禁止|无需|千万|取消(?!隐藏)|撤销|除了|只要|如果|假如|万一|强制"
-    r"|什么|么$|准备|计划|考虑|假设|请问|说过|说说|只是|怎么|怎样|如何|是否|为什么|能否|吗|呢|何时|多久|什么时候|想知道|好像|应该"
-    r"|留着|保留|刚|过了|[关退]了|(?:退出|最小化|隐藏|启动|打开)了|昨天|上次|前天|之前|曾经|定时|分钟|秒后|明天|稍后|提醒|接着|顺便|之后|然后|再(?!次)"
-    r"|图标|登录|登陆|[帐账][号户]|注销|被|已经|自动|闪退|通知|设置|播放|暂停|停止|结束|卸载|保持|就好"
-    r"|为啥|老是|自己|担心|害怕|我怕|更新|(?:真|太|好|很)(?:慢|小|大|卡)|群聊"
-    r"|发送|删除|文件|消息|搜索|密码|所有|全部|网页|官网|网站|管理后台|帮我看|帮我写"
+    r"勿|没|不|别|禁止|无需|取消(?!隐藏)|撤销|如果|假如|强制|[或,;?]"
+    r"|什么|怎么|怎样|如何|是否|为什么|吗|么$|呢|计划|准备|已经|自动|闪退|卡住了|定时|提醒"
+    r"|登录|登陆|[帐账][号户]|注销|播放|暂停|停止|卸载|群聊"
+    r"|发送|删除|文件|消息|搜索|密码|网页|官网|网站|管理后台|接着|顺便|之后|然后|再(?!次)"
 )
 
 
@@ -126,6 +124,16 @@ def website(text):
     if not query or UNSUPPORTED.search(re.sub("管理后台|官网|网站", "", query[1])):
         return None
     options = [(name, url) for name, url in candidates(query[1]) if safe(url)]
+    # Prefer a matching homepage over e.g. a messages subdomain. The
+    # destination must already exist locally, never synthesize a domain.
+    from urllib.parse import urlsplit
+
+    name = re.sub(r"(?:的)?(?:网站|官网|首页)$", "", query[1]).strip().casefold()
+    if re.fullmatch(r"[a-z0-9-]+", name):
+        homes = {url for _, url in options if urlsplit(url).path in ("", "/")
+                 and urlsplit(url).hostname.removeprefix("www.").split(".")[0] == name}
+        if len(homes) == 1:
+            return Intent("website", text=homes.pop())
     if len(options) == 1:
         return Intent("website", text=options[0][1])
     if len(options) < 2:
@@ -158,7 +166,8 @@ def preview(text, names):
         if guess.confident:
             return guess.intent(text)
         return None
-    if re.search(r"浏览器|官网|网站|管理后台|chrome|访问|https?://", text, re.I):
+    if (re.search(r"浏览器|官网|网站|管理后台|chrome|访问|https?://", text, re.I)
+            or re.fullmatch(r"打开\s*[a-zA-Z][a-zA-Z0-9-]+[。!]?", text)):
         return website(text)
     return None
 

@@ -169,3 +169,13 @@ def test_power_filter_preserves_app_boundaries_and_music_target():
     for text in ("reboot", "sudo reboot", "重启电脑", "turn off the Mac", "shutdown /s"):
         assert system_power(text)
     assert app_action("国际象棋播放音乐", {"国际象棋": "Chess"}) is None
+
+
+def test_site_name_prefers_matching_local_homepage(monkeypatch):
+    from openskydive.server import navigation
+    from openskydive.server.deletion import system_power
+
+    assert not system_power("关闭系统设置")
+    monkeypatch.setattr(navigation, "candidates", lambda _: [
+        ("Messages", "https://message.example.org/"), ("Home", "https://www.example.org/")])
+    assert intent_router.website("浏览器打开example网站").text == "https://www.example.org/"
