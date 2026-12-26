@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect
 
+from .doubao_phrases import phrases
 from .doubao_protocol import HOST, parse, request
 
 SPEC = "doubao:ime"
@@ -82,8 +83,8 @@ class Gateway:
         self.rate = cfg["cell_compress_rate"]
         self.lib = lib
 
-    def session(self):
-        return {
+    def session(self, common_words=()):
+        payload = {
             "audio_info": {"channel": 1, "format": "speech_opus", "sample_rate": DECODE_RATE},
             "enable_punctuation": True,
             "enable_speech_rejection": False,
@@ -99,6 +100,15 @@ class Gateway:
                 "input_mode": "tool",
             },
         }
+        if common_words:
+            # This is a hint, not a guarantee that the remote recognizer uses it.
+            payload["extra"]["disable_user_words"] = False
+            payload["extra"]["context_info"] = json.dumps(
+                {"hotwords": {"common_words": list(common_words), "user_words": []}},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        return payload
 
 
 gateway = Gateway()
@@ -122,6 +132,8 @@ class RecognitionError(RuntimeError):
 
 
 class Stream:
+    common_words = ()
+    sent_words = 0
     rate = 24000
     width = 2
 
@@ -206,6 +218,7 @@ class Stream:
                 return corrected or final or last
 
     async def run(self):
+        self.common_words = await asyncio.to_thread(phrases.current)
         gateway.start()
         rid = str(uuid.uuid4())
         query = urlencode({"aid": "685343", "device_id": gateway.device})
@@ -220,9 +233,11 @@ class Stream:
         ) as ws:
             for method, expected, payload in [
                 ("StartTask", "TaskStarted", None),
-                ("StartSession", "SessionStarted", gateway.session()),
+                ("StartSession", "SessionStarted", gateway.session(self.common_words)),
             ]:
                 await ws.send(request(method, gateway.token, rid, payload))
+                if method == "StartSession":
+                    self.sent_words = len(self.common_words)
                 if (await asyncio.wait_for(receive(ws), 4)).get("event") != expected:
                     raise RuntimeError("Doubao initialization failed")
             sender = asyncio.create_task(self.send(ws, rid))

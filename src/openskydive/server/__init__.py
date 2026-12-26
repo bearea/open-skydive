@@ -186,6 +186,7 @@ async def serve(host, port, cfg):
     if cfg.stt == doubao.SPEC:
         try:
             doubao.gateway.start()
+            await asyncio.to_thread(doubao.phrases.current)
         except (OSError, ValueError, KeyError):
             ws_logger().warning("Doubao unavailable. Using local speech fallback.")
     if cfg.stt in CAPTION_MODELS:

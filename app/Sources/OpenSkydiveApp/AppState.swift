@@ -546,7 +546,7 @@ final class AppState: ObservableObject {
             ? Disclosure.deciderCompany(configuredDecider) : nil
         let recipients = textOnlyDecider.map { recipient in shownRecipients.filter { $0 != recipient } } ?? shownRecipients
         if usesDoubao && recipients == ["豆包语音"] {
-            return "使用豆包输入法的非官方接口转写语音。说话时，音频会发往豆包云端。屏幕和应用内容不会发给豆包。转写失败时由本机千问接手。可在 Voice 中切换为本地识别。"
+            return "使用豆包输入法的非官方接口转写语音。音频会发往豆包。若开启常用语热词，还会发送短常用语正文。屏幕和应用列表不会发给豆包。转写失败时由本机千问接手。可在 Voice 中切换为本地识别。"
         }
         return Disclosure.firstRun(recipients: recipients, voiceLocal: voiceStaysLocal,
                                    memoryOn: companion.memoryEnabled, textOnlyDecider: textOnlyDecider)
