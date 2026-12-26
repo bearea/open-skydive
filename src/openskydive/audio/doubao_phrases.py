@@ -1,11 +1,13 @@
 """Read native Doubao ASR hints from a disposable snapshot outside the Brain."""
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 ROOT = Path.home() / "Library/Application Support/DoubaoIme/EngineUserDictAccounts"
@@ -29,6 +31,53 @@ def native_hints(items):
             hint["frequency"] = item["frequency"]
         hints.append(hint)
     return tuple(hints)
+
+
+# Restrict local repair to a complete, reversible application command.
+# Never edit free dictation, multi-step text, URLs or a known application.
+_TONES = dict.fromkeys(map(ord, "\u0304\u0301\u030c\u0300"))
+_APP = re.compile(
+    r"(?:请|麻烦)?(?:帮我|给我)?(?:打开|启动|切换到|切到|唤起|收起|隐藏|最小化|恢复)"
+    r"(?:一下)?[ \t]*(?P<name>[一-鿿]{2,10})[ \t]*[。.!！]?"
+)
+
+
+def _reading(word):
+    from Foundation import NSString, NSStringTransformMandarinToLatin
+
+    latin = NSString.stringWithString_(word).stringByApplyingTransform_reverse_(
+        NSStringTransformMandarinToLatin, False
+    )
+    if not latin:
+        return None
+    # Strip tone marks, retaining syllable boundaries and distinctions like ü/u.
+    syllables = unicodedata.normalize("NFD", latin).translate(_TONES)
+    return syllables if len(syllables.split()) == len(word) else None
+
+
+def repair_app(text, hints, names):
+    match = _APP.fullmatch(text)
+    if not match or not hints or not names:
+        return text
+    heard = match["name"]
+    native = {item["word"] for item in hints}
+    if heard in names or heard in native:
+        return text
+    candidates = [name for name in names if len(name) == len(heard) and re.fullmatch("[一-鿿]+", name)]
+    if native.isdisjoint(candidates):
+        return text
+    try:
+        sound = _reading(heard)
+        if not sound:
+            return text
+        # Include all installed names in the ambiguity check, even non-hotwords.
+        matches = [name for name in candidates if _reading(name) == sound]
+    except Exception:
+        # A missing macOS transliterator must not lose a valid ASR response.
+        return text
+    if len(matches) != 1 or matches[0] not in native:
+        return text
+    return text[:match.start("name")] + matches[0] + text[match.end("name"):]
 
 
 def stamp(folder):

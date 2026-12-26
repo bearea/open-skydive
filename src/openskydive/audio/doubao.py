@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect
 
-from .doubao_phrases import phrases
+from .doubao_phrases import phrases, repair_app
 from .doubao_protocol import HOST, parse, request
 
 SPEC = "doubao:ime"
@@ -97,6 +97,7 @@ class Gateway:
                 "cell_compress_rate": self.rate,
                 "enable_asr_twopass": True,
                 "enable_asr_threepass": True,
+                "enable_homophone_fast_modify": True,
                 "enable_text_post_process": True,
                 "asr_text_post_process_type": "last_post_process",
                 "input_mode": "tool",
@@ -106,7 +107,12 @@ class Gateway:
             payload["extra"]["disable_user_words"] = False
             # The IME's session context is base64-encoded UTF-8 JSON. The
             # account-level vocabulary upload uses a different schema.
-            context = {"chat": [], "ime_info": {"inputType": "default"}, "hotwords": hotwords, "trackingInfo": {}}
+            context = {
+                "chat": [],
+                "ime_info": {"inputType": "default", "app_apk_name": payload["extra"]["app_name"]},
+                "hotwords": hotwords,
+                "trackingInfo": {},
+            }
             data = json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode()
             payload["extra"]["context"] = base64.b64encode(data).decode("ascii")
         return payload
@@ -155,7 +161,9 @@ class Stream:
     rate = 24000
     width = 2
 
-    def __init__(self, preview, rate=24000, width=2):
+    def __init__(self, preview, rate=24000, width=2, *, app_names=()):
+        self.app_names = app_names
+        self.local_repair = False
         self.rate, self.width = rate, width
         self.queue = asyncio.Queue()
         self._prefix = bytearray()
@@ -294,6 +302,9 @@ class Stream:
                         self.hotwords = await asyncio.wait_for(pending, 0.35)
                     except TimeoutError:
                         self.hotwords = ()
+                    # Prioritize existing IME words without uploading additional names.
+                    if self.app_names:
+                        self.hotwords = tuple(sorted(self.hotwords, key=lambda h: h["word"] not in self.app_names))
                     payload = gateway.session(self.hotwords)
                 await ws.send(request(method, gateway.token, rid, payload))
                 if method == "StartSession":
@@ -313,7 +324,12 @@ class Stream:
 
     async def finish(self):
         self.queue.put_nowait(None)
-        return await asyncio.wait_for(self.task, 5)
+        text = await asyncio.wait_for(self.task, 5)
+        if not (text and self.final_received and self.app_names and self.hotwords) or self.second_pass:
+            return text
+        result = await asyncio.to_thread(repair_app, text, self.hotwords, self.app_names)
+        self.local_repair = result != text
+        return result
 
     async def cancel(self):
         self.task.cancel()

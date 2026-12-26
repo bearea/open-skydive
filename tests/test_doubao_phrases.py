@@ -137,21 +137,22 @@ def test_session_sends_native_context(monkeypatch, words):
     monkeypatch.setattr(doubao.Stream, "send", send)
 
     async def run():
-        stream = doubao.Stream(None)
+        stream = doubao.Stream(None, app_names={"DeepSeek", "未授权上传的名称"})
         await stream.finish()
         assert stream.sent_words == len(words)
 
     asyncio.run(run())
     assert captured[1][5] == b"StartSession"
     extra = json.loads(captured[1][6])["extra"]
+    assert extra["enable_homophone_fast_modify"] is True
     assert "context_info" not in extra
     if words:
         assert extra["disable_user_words"] is False
         context = json.loads(base64.b64decode(extra["context"], validate=True))
         assert context == {
-            "hotwords": list(words),
+            "hotwords": list(reversed(words)),
             "chat": [],
-            "ime_info": {"inputType": "default"},
+            "ime_info": {"inputType": "default", "app_apk_name": "cn.bearea.openskydive.local"},
             "trackingInfo": {},
         }
     else:
@@ -173,3 +174,57 @@ def test_cold_reader_failure_recovers_on_next_utterance(dictionary, monkeypatch)
     assert cache.current() == ()
     now[0] = 1
     assert cache.current() == ("初始",)
+
+
+@pytest.mark.parametrize("heard,expected", [
+    ("打开烟熏", "打开燕讯"),
+    ("请帮我收起 烟熏。", "请帮我收起 燕讯。"),
+    ("打开微信", "打开微信"),
+    ("打开燕讯", "打开燕讯"),
+    ("打开微心", "打开微信"),
+    ("打开兴空", "打开星空"),
+    ("退出烟熏", "退出烟熏"),
+    ("打开烟熏，然后切到微信", "打开烟熏，然后切到微信"),
+    ("小孩厌学", "小孩厌学"),
+])
+def test_repair_requires_matching_pronunciation_and_command(monkeypatch, heard, expected):
+    sounds = {"燕讯": "yan xun", "烟熏": "yan xun", "微信": "wei xin", "微心": "wei xin",
+              "星空": "xing kong", "兴空": "xing kong"}
+    monkeypatch.setattr(p, "_reading", sounds.get)
+    names = {"燕讯", "微信", "星空"}
+    assert p.repair_app(heard, [{"word": n} for n in names], names) == expected
+
+
+def test_no_repair_on_collision_unknown_or_missing_dictionary(monkeypatch):
+    monkeypatch.setattr(p, "_reading", lambda word: "yan xun")
+    raw = "打开烟熏"
+    hints = [{"word": "燕讯"}]
+    for words, catalog in [(hints, {"燕讯", "烟熏"}), (hints, {"燕讯", "研讯"}),
+                           (hints, {"其他"}), ([], {"燕讯"}), (hints + [{"word": "烟熏"}], {"燕讯"})]:
+        assert p.repair_app(raw, words, catalog) == raw
+
+
+def test_macos_mandarin_transform():
+    pytest.importorskip("Foundation")
+    assert p._reading("烟熏") == p._reading("燕讯") == "yan xun"
+    assert p._reading("微信") == "wei xin"
+    assert p._reading("绿") != p._reading("路")
+
+
+@pytest.mark.parametrize("final,second,expected", [
+    (True, False, "打开星空"), (True, True, "打开兴空"), (False, False, "打开兴空"),
+])
+def test_local_repair_respects_server_second_pass(monkeypatch, final, second, expected):
+    async def recognize(self):
+        self.hotwords = ({"word": "星空"},)
+        self.final_received, self.second_pass = final, second
+        return "打开兴空"
+
+    async def run():
+        stream = doubao.Stream(None, app_names={"星空"})
+        assert await stream.finish() == expected
+        assert stream.local_repair == (final and not second)
+
+    monkeypatch.setattr(p, "_reading", lambda word: "xing kong")
+    monkeypatch.setattr(doubao.Stream, "run", recognize)
+    asyncio.run(run())

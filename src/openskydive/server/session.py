@@ -412,7 +412,9 @@ class Session:
                         if self.utterance_id == utterance:
                             await self.emit("live.transcript", role="user", text=text, final=False)
 
-                    self.doubao_stream = doubao.Stream(preview, rate, width)
+                    self.doubao_stream = doubao.Stream(
+                        preview, rate, width, app_names=self.app_names if "commands.only" in self.capabilities else ()
+                    )
                     self.doubao_stream.queue.put_nowait(bytes(self.audio))
                 return
             if (self.cfg.stt in CAPTION_MODELS and len(self.audio) - self.caption_at >= 30720
@@ -540,6 +542,7 @@ class Session:
                         wait_ms = round((asyncio.get_running_loop().time() - released) * 1000)
                         log(f"ASR doubao hotwords_sent={stream.sent_words} rate={stream.rate} width={stream.width} decode={doubao.DECODE_RATE} "
                             f"second_pass={getattr(stream, 'second_pass', False)} "
+                            f"local_repair={getattr(stream, 'local_repair', False)} "
                             f"final={getattr(stream, 'final_received', False)} wait_ms={wait_ms} "
                             f"pcm_ms={1000 * len(pcm) // (stream.rate * stream.width)} has_text={bool(text)}")
                     except Exception as exc:
