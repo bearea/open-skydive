@@ -10,7 +10,7 @@ extension Executor {
     }
 
     static func playingState(_ button: String) -> Bool? {
-        switch button {
+        switch button.trimmingCharacters(in: .whitespacesAndNewlines) {
         case "暂停播放", "暂停", "Pause": return true
         case "播放", "开始播放", "继续播放", "恢复播放", "Play", "Resume": return false
         default: return nil
@@ -59,13 +59,17 @@ extension Executor {
                 Self.isPlaybackBar($0.title) || Self.isPlaybackBar($0.label)
             }
             guard bars.count == 1 else { return failure("playback_bar_unavailable") }
-            let buttons = bars[0].children.filter { $0.role == kAXButtonRole && $0.enabled }
+            let controls = bars[0].children
+            let buttons = controls.filter { $0.role == kAXButtonRole }
             let states = buttons.compactMap { button -> (AXNode, Bool)? in
-                guard let playing = Self.playingState(button.title) ?? Self.playingState(button.label)
-                else { return nil }
+                let labels = [button.title, button.label, button.value ?? "", button.string(kAXHelpAttribute) ?? ""]
+                let values = Set(labels.compactMap(Self.playingState))
+                guard values.count == 1, let playing = values.first else { return nil }
                 return (button, playing)
             }
-            guard states.count == 1 else { return failure("playback_state_unknown") }
+            guard states.count == 1 else {
+                return failure("playback_state_unknown_\(buttons.count)_\(states.count)")
+            }
             if !states[0].1 { return ExecOutcome(ok: true, via: "noop") }
             ok = states[0].0.perform(kAXPressAction)
         case "activate", "restore":

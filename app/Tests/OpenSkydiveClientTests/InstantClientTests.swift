@@ -198,6 +198,7 @@ import Testing
     #expect(Executor.isPlaybackBar("播放控制栏"))
     #expect(!Executor.isPlaybackBar("歌单列表"))
     #expect(Executor.playingState("暂停播放") == true)
+    #expect(Executor.playingState(" 暂停播放 ") == true)
     #expect(Executor.playingState("播放") == false)
     #expect(Executor.playingState("播放/暂停") == nil)
     #expect(Executor.playingState("全部播放") == nil)
