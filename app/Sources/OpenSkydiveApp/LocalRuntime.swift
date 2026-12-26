@@ -29,7 +29,7 @@ final class LocalRuntime {
     process.standardError = FileHandle.nullDevice
     state.brain.baseEnvironment["OPENSKYDIVE_RAPID_MLX_BASE_URL"] = "http://127.0.0.1:\(port)/v1"
     state.brain.baseEnvironment["OPENAI_COMPATIBLE_API_KEY"] = token
-    do { try process.run() } catch { NSLog("本地 MLX 未启动") }
+    do { try process.run() } catch { purple.notice = "本地 MLX 未启动" }
   }
   func stop() {
     try? owner.fileHandleForWriting.close()

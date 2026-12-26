@@ -404,7 +404,7 @@ struct OnboardingView: View {
                          footnote: dataLine("OpenAI"), selected: kind == .openai) { pick("OpenAI") }
             OBChoiceCard(icon: "square.grid.2x2.fill", title: "Other providers", line: "OpenRouter, Anthropic or Gemini, with your key.",
                          footnote: dataLine(otherName), selected: kind == .other) { pick(otherName) }
-            OBChoiceCard(icon: "desktopcomputer", title: "Fully local", line: "Ollama on this Mac. No key, no cloud.",
+            OBChoiceCard(icon: "desktopcomputer", title: "Fully local", line: "MLX / Ollama on this Mac. No cloud.",
                          footnote: dataLine("Local"), selected: kind == .local) { pick("Local") }
         }
         modelDetail.padding(.top, 14)
@@ -445,7 +445,7 @@ struct OnboardingView: View {
                 }
                 keyRow
             case .local:
-                Text("Install Ollama and pull the model once. OpenSkydive never downloads it for you.")
+                Text("qwen2.5vl:7b uses the installed MLX model. Other model names use Ollama.")
                     .font(.callout).foregroundStyle(OB.ink2)
             case .demo:
                 HStack(spacing: 10) {
@@ -614,7 +614,7 @@ struct OnboardingView: View {
                 PermissionsModel.open("Privacy_ScreenCapture")
             }
             permissionRow(icon: "mic.fill", name: "Microphone",
-                          why: "Hear you while you hold the talk keys.",
+                          why: "Hear you while listening is on.",
                           note: micNote,
                           granted: micGranted, button: mic.status == .notDetermined ? "Allow" : "Open Settings") {
                 Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
@@ -666,7 +666,7 @@ struct OnboardingView: View {
     @ViewBuilder var voiceStep: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
-                Text("Hold").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                Text("Press").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
                 if state.companion.talk == .defaultTalk {
                     OBKeycap(text: "⌃ control")
                     Text("+").font(.title3).foregroundStyle(OB.ink2)
@@ -674,19 +674,19 @@ struct OnboardingView: View {
                 } else {
                     OBKeycap(text: state.companion.talk.display)
                 }
-                Text("to talk, in any app.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                Text("to toggle listening.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
             }
             .accessibilityElement(children: .ignore)
-            .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
+            .obLabel("Press \(state.companion.talk.words) to toggle listening. Change it in Settings > Shortcuts.")
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Text("Speech to text").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink).frame(width: 130, alignment: .leading)
                     OBSegments(label: "Speech to text", options: [(true, "On this Mac"), (false, "Cloud")],
-                               selection: Binding(get: { state.voiceLocal }, set: { state.setVoiceLocal($0) }))
+                               selection: Binding(get: { state.voiceLocal || !state.speechModel.isEmpty }, set: { state.setSpeechModel($0 ? "whisper:small" : "") }))
                 }
-                Text(state.voiceLocal
-                     ? "Whisper on this Mac turns speech into text. Set it up once (README: Voice that stays on your Mac). Live stays off."
+                Text(state.voiceLocal || !state.speechModel.isEmpty
+                     ? "Whisper on this Mac turns speech into text. Live stays off."
                      : "Your voice is sent with your request, to the companies on the previous screen.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }

@@ -156,7 +156,7 @@ final class AppState: ObservableObject {
             session?.confirmCountdown = Double(countdown)
         }
     }
-    @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
+    @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy") } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeOpenSkydive: Bool { didSet { defaults.set(letModelSeeOpenSkydive, forKey: "seeOpenSkydive") } }
@@ -776,6 +776,7 @@ final class AppState: ObservableObject {
         lastReadinessFrameRecord = nil
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
+            purple.notice=""
             self.status = .connected
             self.brainSession = created.session
             self.brainReportsVoiceLocal = created.voice_local
@@ -824,7 +825,11 @@ final class AppState: ObservableObject {
                 if let error = l.error { self.overlay.model.showError(error) }
             }
         }
+        s.events.liveTranscript = { t in
+            if t.role=="user" {purple.words=t.text;purple.notice="";purple.update()}
+        }
         s.events.say = { [weak self] text in
+            purple.notice=text;purple.update()
             self?.demoSaid = text
             self?.showAnswer(text)
         }
@@ -835,6 +840,8 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            purple.notice = e.message == "No speech heard" ? "" : e.message
+            purple.update()
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
@@ -917,6 +924,7 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        if listening { stopListening() }
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
     }
@@ -981,34 +989,56 @@ final class AppState: ObservableObject {
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
-    func startListening() {
-        session?.stopSpeaking()  // the talk shortcut silences OpenSkydive at once
-        guard !listening, !live else { return }
-        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if session == nil || status != .connected { connect() }
-        session?.resumeInput()
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
-        mic.deviceID = chosenMicrophone
-        do {
-            try mic.start()
-            listening = true
-            overlay.model.set(state: .listening)
-        } catch {
-            overlay.model.showError("Microphone unavailable")
-        }
+    private var preRoll=[Data]()
+    private var frames=0, silence=0
+    func toggleVoice(){
+        if listening {stopListening()} else {startListening()}
     }
-
-    func stopListening() {
-        guard listening, !live else { return }
-        mic.stop()
-        listening = false
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+    func startListening() {
+        guard !listening,!live else{return}
+        showBuddy = true
+        guard disclosureAccepted else {needsDisclosure=true;showDisclosure();return}
+        guard status == .connected else {purple.notice="正在连接，请稍后再试";purple.update();connect();return}
+        if MicStreamer.permission == .notDetermined {
+            AVCaptureDevice.requestAccess(for:.audio){[weak self] ok in DispatchQueue.main.async {if ok {self?.startListening()} else {purple.notice="请允许麦克风访问";purple.update()}}}
+            return
+        }
+        session?.stopSpeaking()
+        session?.resumeInput()
+        purple.words="";purple.notice=""
+        mic.onLevel = { level in DispatchQueue.main.async { purple.meter = CGFloat(level) } }
+        mic.onChunk={ [weak self] chunk in DispatchQueue.main.async {self?.receiveVoice(chunk)} }
+        mic.deviceID=chosenMicrophone
+        do {try mic.start(); listening=true}
+        catch {purple.notice="麦克风不可用";purple.update()}
+    }
+    private func sendVoice(_ data:Data){
+        audioSeq &+= 1
+        session?.sendAudio(data,seq:audioSeq)
+    }
+    private func receiveVoice(_ chunk:Data){
+        guard listening,status == .connected else{return}
+        let rms=chunk.withUnsafeBytes{AudioLevel.rms(Array($0.bindMemory(to:Int16.self)))}
+        if frames==0 {
+            preRoll.append(chunk)
+            if preRoll.count>6 {preRoll.removeFirst()}
+            guard rms>0.007 else{return}
+            purple.notice="";purple.words="";purple.update()
+            preRoll.forEach(sendVoice)
+            preRoll.removeAll()
+        } else {sendVoice(chunk)}
+        frames+=1
+        silence=rms<0.005 ? silence+1 : 0
+        if silence>=14 || frames>=600 {finishVoice()}
+    }
+    private func finishVoice(){
+        if frames>0 {session?.endAudio()}
+        frames=0;silence=0;preRoll.removeAll()
+    }
+    func stopListening(){
+        guard listening,!live else{return}
+        listening=false;mic.stop();finishVoice()
+        purple.notice="";purple.words="";purple.update()
     }
 
     // MARK: - Companion: microphone, answer, memory

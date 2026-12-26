@@ -21,6 +21,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = AppState.shared
     let runtime = LocalRuntime()
+    var purpleObserver:AnyCancellable?
     var statusItem: NSStatusItem?
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
@@ -87,7 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state: state, openSettings: { [weak self] in self?.show("settings") }, openHistory: { [weak self] in self?.show("history") }))
 
         runtime.prepare(state)
-        state.overlay.model.visible = state.showBuddy
+        state.overlay.model.visible = false
+        purpleObserver = state.objectWillChange.sink { _ in DispatchQueue.main.async { purple.update() } }
+        purple.update()
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
@@ -122,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Opening OpenSkydive again (Dock, Finder, Spotlight) opens the command box,
     /// so it is reachable even when the menu-bar icon hides behind the notch.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openCommandBox() }
+        if !state.onboarded { show("onboarding") } else { state.showBuddy = true; purple.focus() }
         return false
     }
 
@@ -189,8 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let talk = state.companion.talk
         refreshIndicator()  // the tooltip names the chosen talk shortcut
         let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
-                       down: { [weak self] in self?.state.startListening() },
-                       up: { [weak self] in self?.state.stopListening() })
+                       down: { [weak self] in self?.state.toggleVoice() },
+                       up: {})
         state.talkShortcutRegistered = h.registered
         if h.registered { hotkey = h } else { taken.append(talk.display) }
         if let stop = state.companion.stop {
@@ -221,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        state.mic.stop()
         runtime.stop()
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
@@ -238,13 +242,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
             b.title = " " + state.menuBarTitle
-            b.toolTip = "\(state.sendingText). Hold \(state.companion.talk.display) to talk."
+            b.toolTip = "\(state.sendingText). Press \(state.companion.talk.display) to talk."
             b.setAccessibilityLabel("OpenSkydive\(word). \(state.sendingText)")
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""
             b.imagePosition = .imageOnly
-            b.toolTip = "OpenSkydive: hold \(state.companion.talk.display) to talk. Not sending anything."
+            b.toolTip = "OpenSkydive: press \(state.companion.talk.display) to talk. Not sending anything."
             b.setAccessibilityLabel("OpenSkydive\(word)")
         }
     }
@@ -429,8 +433,15 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let d=UserDefaults.standard
     d.register(defaults:["provider":"Local","model":"qwen2.5vl:7b","speechModel":"whisper:small","voiceLanguage":"zh","brainURL":"ws://127.0.0.1:18675/v1/session","showBuddy":true])
+    if !d.bool(forKey:"purpleSetup") {
+        var c=CompanionSettings.load(from:d)
+        c.talk=Shortcut(keyCode:49,modifiers:[.option])
+        c.microphoneUID=d.string(forKey:"inputUID").flatMap{$0.isEmpty ? nil : $0}
+        c.save(to:d)
+        d.set(true,forKey:"purpleSetup")
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)
     withExtendedLifetime(delegate) { app.run() }
 }
