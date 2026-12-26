@@ -558,6 +558,27 @@ public final class Executor {
         }
         let t = clock.now()
         let previous = navigate && mode == .background ? chromeBeforeOpen() : nil
+        // The wrapped Yanxun app acknowledges a background launch while
+        // remaining hidden. Require a visible window before reporting success.
+        if case .app(let path) = target, Bundle(path: path)?.bundleIdentifier == Self.yanxunID {
+            if let err = performOpen(target, true) { return fail(err) }
+            for attempt in 0..<50 {
+                let matches = NSRunningApplication.runningApplications(withBundleIdentifier: Self.yanxunID)
+                if matches.count > 1 { return fail("ambiguous_instance") }
+                if let app = matches.first {
+                    if app.isHidden { _ = app.unhide() }
+                    if attempt == 0 && !app.isActive { _ = app.activate(options: []) }
+                    if !app.isHidden, app.isActive,
+                       let windows = Self.visibleAppWindows(app.processIdentifier),
+                       windows.values.contains(where: { $0.width > 1 && $0.height > 1 }) {
+                        if mode == .background && held.isEmpty { lastPID = app.processIdentifier }
+                        return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.06)
+            }
+            return fail("open_unconfirmed")
+        }
         if let err = performOpen(target, mode == .drive) { return fail(err) }
         if let (root, tabs) = previous { rememberNewChromeTab(root, before: tabs) }
         // Background opens without bringing the app forward, so nothing says

@@ -200,6 +200,14 @@ def _media_action(text, names):
     return None
 
 
+def window_policy(intent: Intent) -> Intent:
+    """Keep the displayed plan and the Mac's Yanxun shortcut policy in sync."""
+    action, _, target = intent.text.partition(" ")
+    if intent.kind == "app" and target.casefold() == "csrcbstation" and action in {"close", "minimize"}:
+        return Intent("app", text=f"hide {target}")
+    return intent
+
+
 def app_action(text: str, names: dict[str, str]) -> Intent | None:
     if not names or len(text) > 240 or len(text.splitlines()) != 1:
         return None
@@ -219,7 +227,7 @@ def app_action(text: str, names: dict[str, str]) -> Intent | None:
     # Still require the entire remainder to match a single installed name.
     name = name.lstrip("。.,")
     target = names.get(name)
-    if not target and action in ("close", "minimize", "restore"):
+    if not target and action in ("close", "minimize", "restore", "hide"):
         target = names.get(re.sub(r"的?窗口$", "", name))
     if not target and action == "minimize" and re.sub(r"的?窗口$", "", name) == "codex":
         # Never turn closing or quitting Codex into quitting its host.

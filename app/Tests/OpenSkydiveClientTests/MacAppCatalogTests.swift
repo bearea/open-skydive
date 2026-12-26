@@ -83,3 +83,12 @@ func verifyInstalledAppCatalog() throws {
         .write(to: root.appendingPathComponent("InfoPlist.loctable"))
     #expect(Set(MacAppCatalog.localizedNames(in: root)) == ["测试程序", "測試程式"])
 }
+
+@Test func yanxunUsesHideExceptForExplicitQuit() {
+    for action in ["close", "hide", "minimize"] {
+        #expect(Executor.appShortcut[Executor.windowAction(action, name: "csrcbstation")] == "h")
+        #expect(Executor.windowAction(action, name: "DingTalk") == action)
+    }
+    #expect(Executor.appShortcut[Executor.windowAction("quit", name: "csrcbstation")] == "q")
+    #expect(Executor.windowAction("restore", name: "csrcbstation") == "restore")
+}

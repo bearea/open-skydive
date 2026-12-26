@@ -3,6 +3,7 @@ import ApplicationServices
 import OpenSkydiveCore
 
 extension Executor {
+    static let yanxunID = "dd.work.exclusive4csrcbankgzpt"
     static let appShortcut = ["quit": "q", "close": "w", "minimize": "m", "hide": "h"]
 
     // Some apps keep the AX window alive when their last window is closed.
@@ -39,10 +40,18 @@ extension Executor {
         }
     }
 
+    // Yanxun closes its workspace on Cmd-W. Apply this even to old plans.
+    static func windowAction(_ requested: String, name: String, identifier: String? = nil) -> String {
+        if identifier == yanxunID || name.lowercased() == "csrcbstation", ["close", "minimize"].contains(requested) {
+            return "hide"
+        }
+        return requested
+    }
+
     /// Resolve only installed bundles. Never send a shortcut to whichever app
     /// happens to have focus, and never bypass the app's save confirmation.
-    func controlApp(_ action: String, name: String) -> ExecOutcome {
-        if action == "close_tab" { return closeChromeTab(name) }
+    func controlApp(_ requested: String, name: String) -> ExecOutcome {
+        if requested == "close_tab" { return closeChromeTab(name) }
         func failure(_ reason: String) -> ExecOutcome { ExecOutcome(ok: false, error: reason, via: "none") }
         guard mode != .guide else { return failure(Self.guideRefusal) }
         let apps = MacAppCatalog.installed()
@@ -53,8 +62,11 @@ extension Executor {
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         let wrapped = MacAppCatalog.wrappedBundle(url)
         let identifier = wrapped == nil ? nil : Bundle(url: url)?.bundleIdentifier
+        let action = Self.windowAction(requested, name: name, identifier: identifier)
         func runningInstances() -> [NSRunningApplication] {
-            NSWorkspace.shared.runningApplications.filter {
+            let instances = identifier.map { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+                ?? NSWorkspace.shared.runningApplications
+            return instances.filter {
                 guard !$0.isTerminated, let running = $0.bundleURL else { return false }
                 if running.resolvingSymlinksInPath() == url { return true }
                 guard let wrapped, let identifier, $0.bundleIdentifier == identifier else { return false }
@@ -88,15 +100,6 @@ extension Executor {
         case "quit", "close", "minimize", "hide":
             guard held.isEmpty, let key = Self.appShortcut[action] else { return failure("held_input") }
             if action == "hide", app.isHidden { return ExecOutcome(ok: true, via: "noop") }
-            if action == "hide", wrapped != nil {
-                // A relocated iOS app may ignore process-directed Command-H.
-                _ = app.hide()
-                for _ in 0..<20 {
-                    if app.isHidden { return ExecOutcome(ok: true, via: "workspace") }
-                    Thread.sleep(forTimeInterval: 0.04)
-                }
-                return failure("hide_unconfirmed")
-            }
             let checkClose = action == "close" && name == "360Teams"
             let checkWindow = action == "minimize" || checkClose
             let window = checkWindow ? (root.node(kAXMainWindowAttribute)
@@ -126,6 +129,17 @@ extension Executor {
             do {
                 let events = try EventPlanner.plan(.press(keys: ["cmd", key]), mapping: nil, held: &keys)
                 try postAll(events, to: .process(app.processIdentifier))
+                if action == "hide", wrapped != nil {
+                    // Some relocated iOS apps ignore process-directed Cmd-H.
+                    for attempt in 0..<20 {
+                        if NSRunningApplication(processIdentifier: app.processIdentifier)?.isHidden == true {
+                            return ExecOutcome(ok: true, via: attempt > 4 ? "workspace" : "pid-events", planned: events)
+                        }
+                        if attempt == 4 { _ = app.hide() }
+                        Thread.sleep(forTimeInterval: 0.04)
+                    }
+                    return failure("hide_unconfirmed")
+                }
                 if let window {
                     var pressedClose = false
                     for attempt in 0..<20 {

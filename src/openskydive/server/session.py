@@ -1034,6 +1034,7 @@ class Session:
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
         "app_not_running": "应用没有运行",
+        "open_unconfirmed": "已请求打开，但未确认应用窗口显示",
         "chrome_tab_not_found": "没找到匹配的 Chrome 标签页",
         "chrome_tab_ambiguous": "有多个匹配的标签页，请说更完整的页面标题",
         "chrome_tab_close_unavailable": "无法操作 Chrome 标签页的关闭按钮",
@@ -1132,7 +1133,7 @@ class Session:
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: OpenSkydive needs Screen Recording to act.")
                 requested = self.mode
-                steps = [intent]
+                steps = [instant.window_policy(intent)]
                 if intent.kind == "semantic_preview":
                     from .intent_router import worker
                     from .local_planner import WebsiteNotFound, resolve
@@ -1164,6 +1165,7 @@ class Session:
                     source, steps = plan
                     if steps[0].kind == "notice":
                         raise UnclearCommand(steps[0].text)
+                    steps = [instant.window_policy(step) for step in steps]
                     self.tasks.note(f"{source} · " + " → ".join(f"{x.kind} {x.text}" for x in steps), t.id)
                 batches = [instant.plan(step, frame.width, frame.height, self.pointer_px(frame)) for step in steps]
                 if "commands.only" in self.capabilities:

@@ -80,3 +80,15 @@ def test_mixed_playback_and_app_use_distinct_tools():
     names = {"qq音乐": "QQMusic", "音乐": "QQMusic", "微信": "WeChat"}
     _, steps = pi.lp.resolve("放音乐然后打开微信", names)
     assert [(step.kind, step.text) for step in steps] == [("app", "play QQMusic"), ("open", "WeChat")]
+
+
+@pytest.mark.parametrize("text,verb", [
+    ("关闭燕讯", "hide"), ("关掉燕讯窗口", "hide"), ("隐藏燕讯", "hide"),
+    ("收起燕讯的窗口", "hide"), ("最小化燕讯", "hide"), ("退出燕讯", "quit"),
+    ("恢复燕讯", "restore"),
+])
+def test_yanxun_window_policy(text, verb):
+    intent = pi.instant.app_action(text, {"燕讯": "csrcbstation"})
+    assert pi.instant.window_policy(intent).text == f"{verb} csrcbstation"
+    other = pi.instant.Intent("app", text="close DingTalk")
+    assert pi.instant.window_policy(other) == other
