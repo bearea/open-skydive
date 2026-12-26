@@ -556,5 +556,5 @@ public enum OpenSkydive {
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
     public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
     /// Instant commands that need no model or key (src/openskydive/instant.py).
-    public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
+    public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Google Chrome", "again"]
 }

@@ -1,4 +1,4 @@
-"""Instant commands: a small English grammar matched before any model call.
+"""Instant commands: a small command grammar matched before any model call.
 
     open <app or folder>       -> open "<name>"
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
@@ -46,6 +46,13 @@ _TASKY = re.compile(
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _POLITE = re.compile(r"^(?:please\s+|hey\s+openskydive[,\s]+|openskydive[,\s]+|can you\s+|could you\s+)+", re.I)
+# Only complete, single-step requests qualify. Leave destinations to the planner.
+_MAC_BROWSER = re.compile(
+    r"(?:请|麻烦)?(?:帮我|给我)?(?:(?P<ba>把)|(?:打开|启动|切换到)(?:一下)?)"
+    r"(?P<name>浏览器|谷歌浏览器|谷歌Chrome浏览器|(?:Google)?Chrome(?:浏览器)?|苹果浏览器|Safari(?:浏览器)?)"
+    r"(?(ba)打开)[。！]*",
+    re.I,
+)
 _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
@@ -120,6 +127,13 @@ def match(
     s = _clean(text)
     if not s:
         return None
+    if resolve_platform(platform) == "macos":
+        browser = _MAC_BROWSER.fullmatch(re.sub(r"\s+", "", s))
+        if browser:
+            name = browser["name"].lower()
+            return Intent("open", text="Safari" if name.startswith(("苹果", "safari")) else "Google Chrome")
+        if re.fullmatch(r"open\s+(?:(?:the|my|a)\s+)?(?:browser|(?:google\s+)?chrome(?:\s+browser)?)", s, re.I):
+            return Intent("open", text="Google Chrome")
     low = s.lower()
     verb, _, rest = s.partition(" ")
     verb = verb.lower()

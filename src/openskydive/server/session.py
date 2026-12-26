@@ -685,7 +685,7 @@ class Session:
             b.hints.append(BACKGROUND_HINT)
         if planning and self.cfg.provider.startswith("rapid-mlx:") and resolve_platform(self.platform) == "macos":
             b.hints.append(
-                "按用户指定的应用名称操作，不要照抄示例或改用其他浏览器。"
+                "用户说“浏览器”或要求访问网页时，默认使用 Google Chrome，打开时用 open \"Google Chrome\"。用户明确指定其他浏览器或当前标签页时，按用户指定的操作。"
                 "macOS 应用名称对照：谷歌浏览器 = Google Chrome，苹果浏览器 = Safari，微信 = WeChat，"
                 "备忘录 = Notes，系统设置 = System Settings。仅在用户要求打开对应应用时使用 open 命令。"
                 "已成功打开目标应用且没有其他任务时用 done 结束，不要重复打开。"

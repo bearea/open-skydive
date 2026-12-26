@@ -471,3 +471,47 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
 
     asyncio.run(run())
     assert built == ["openai:gpt-6-luna", "openai:gpt-6-luna"]
+
+
+@pytest.mark.parametrize("text", [
+    "打开浏览器", "请帮我打开浏览器。", "打开谷歌浏览器。", "帮我把谷歌浏览器打开。",
+    "打开 Chrome 浏览器！", "open the browser", "open a browser", "open Chrome",
+])
+def test_mac_browser_defaults_to_chrome(text):
+    assert instant.plan(instant.match(text, platform="macos"), 640, 400) == ['open "Google Chrome"']
+
+
+def test_mac_browser_preference_respects_explicit_apps_and_task_boundaries():
+    for text in ("打开苹果浏览器", "打开 Safari。", "open Safari"):
+        assert instant.match(text, platform="macos").text == "Safari"
+    assert instant.match("open Firefox", platform="macos").text == "Firefox"
+    assert instant.match("type browser", platform="macos").kind == "type"
+    for text in ("不要打开浏览器", "打开浏览器，打开智运大脑的页面", "帮我把浏览器", "打开浏览器并搜索天气"):
+        assert instant.match(text, platform="macos") is None
+    assert instant.match("打开浏览器", platform="windows") is None
+
+
+def test_mac_planner_browser_default():
+    from openskydive.brain.prompt import system_prompt
+
+    prompt = system_prompt(platform="macos", app_client=True)
+    assert "Use Google Chrome for browser" in prompt
+    assert 'open "Safari"' not in prompt
+
+
+def test_chinese_browser_launch_ends_after_one_ack(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", provider="rapid-mlx:local", decider="local") as (ws, s):
+            s.platform = "macos"
+            await send(ws, "input.text.append", text="打开浏览器。")
+            assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"] == 'open "Google Chrome"'
+            await ack(ws, command)
+            await until(ws, "task.updated", state="done")
+            await asyncio.wait_for(s.job, 1)
+            assert len(s.acted) == 1
+
+    asyncio.run(run())
