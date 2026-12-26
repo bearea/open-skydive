@@ -178,8 +178,8 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
 
     public func stop() {
         guard let capture else { return }
-        output?.setSampleBufferDelegate(nil, queue: nil)
         capture.stopRunning()
+        output?.setSampleBufferDelegate(nil, queue: nil)
         samples.sync {} // drain the last conversion before flushing the tail
         self.output = nil
         self.capture = nil
@@ -213,10 +213,20 @@ public final class MicStreamer: NSObject, AVCaptureAudioDataOutputSampleBufferDe
 
     /// Public so tests can feed generated buffers without a microphone.
     public func handle(_ buf: AVAudioPCMBuffer) {
+        if buf.format.commonFormat == .pcmFormatInt16, buf.format.sampleRate == 24000,
+           buf.format.channelCount == 1, let channel = buf.int16ChannelData?[0] {
+            converter = nil
+            deliver(Array(UnsafeBufferPointer(start: channel, count: Int(buf.frameLength))))
+            return
+        }
         if converter?.converter.inputFormat != buf.format {
             converter = PCMConverter(from: buf.format)
         }
         guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
+        deliver(samples)
+    }
+
+    private func deliver(_ samples: [Int16]) {
         onLevel?(AudioLevel.level(samples))
         for c in chunker.push(samples) { onChunk?(c) }
     }

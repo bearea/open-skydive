@@ -520,6 +520,18 @@ import Testing
         }
     }
 
+    @Test func nativeMicPCMIsBitExact() throws {
+        let mic = MicStreamer()
+        let b = try #require(AVAudioPCMBuffer(pcmFormat: PCMConverter.outputFormat, frameCapacity: 960))
+        b.frameLength = 960
+        let samples = (0..<960).map { Int16($0 - 480) }
+        for (i, sample) in samples.enumerated() { b.int16ChannelData![0][i] = sample }
+        var bytes = Data()
+        mic.onChunk = { bytes.append($0) }
+        mic.handle(b)
+        #expect(bytes == PCMChunker.littleEndian(samples))
+    }
+
     @Test func micStreamerFollowsChangingInputRates() {
         let mic = MicStreamer()
         var count = 0
