@@ -2,7 +2,7 @@
 
 This build uses the native OpenSkydive app, session, Brain, safety checks and executor.
 The purple floating panel sends text and audio through the same client session as the menu.
-Option-Space toggles the microphone. A pause ends an utterance. Only final text starts a task.
+Control-Space toggles the microphone. A pause ends an utterance. Only final text starts a task.
 
 ## Build
 

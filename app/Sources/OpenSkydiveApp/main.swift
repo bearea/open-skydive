@@ -442,10 +442,18 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     }
     if !d.bool(forKey:"purpleSetup") {
         var c=CompanionSettings.load(from:d)
-        c.talk=Shortcut(keyCode:49,modifiers:[.option])
         c.microphoneUID=d.string(forKey:"inputUID").flatMap{$0.isEmpty ? nil : $0}
         c.save(to:d)
         d.set(true,forKey:"purpleSetup")
+    }
+    if !d.bool(forKey: "controlSpaceMigrated") {
+        var c = CompanionSettings.load(from: d)
+        if c.talk == Shortcut(keyCode: 49, modifiers: [.option]) || c.talk == .defaultTalk {
+            c.talk = .defaultTalk
+            c.save(to: d)
+            d.set(true, forKey: CompanionSettings.talkMovedKey)
+        }
+        d.set(true, forKey: "controlSpaceMigrated")
     }
     let delegate = AppDelegate()
     app.delegate = delegate

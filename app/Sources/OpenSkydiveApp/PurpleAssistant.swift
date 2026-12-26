@@ -137,7 +137,7 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     subtitle.maximumNumberOfLines = 1
     body.addSubview(subtitle)
     for (b, s, tag, tip) in [
-      (record, "mic", 1, "开始语音操控（⌥ 空格）"), (halt, "stop.circle.fill", 2, "停止监听或取消当前操作"),
+      (record, "mic", 1, "开始语音操控"), (halt, "stop.circle.fill", 2, "停止监听或取消当前操作"),
     ] {
       b.isBordered = false
       b.title = ""
@@ -312,7 +312,10 @@ final class PurpleAssistant: NSObject, NSTextFieldDelegate {
     }
     field.frame = CGRect(x: 18, y: barHeight - 34, width: w - (hasStop ? 102 : 66), height: 22)
     record.frame = CGRect(x: w - (hasStop ? 75 : 43), y: barHeight - 38, width: 32, height: 30)
-    record.toolTip = mic ? "关闭麦克风" : "开始语音操控（⌥ 空格）"
+    let shortcut = app.companion.talk.display.replacingOccurrences(of: "Space", with: " 空格")
+    let tip = mic ? "关闭麦克风" : "开始语音操控（\(shortcut)）"
+    record.toolTip = tip
+    record.setAccessibilityLabel(tip)
     flower.frame = CGRect(x: 112, y: 38, width: 68, height: 68)
     let textWidth: CGFloat = 230
     label.frame = CGRect(x: 18, y: spoken ? 21 : 13, width: textWidth, height: 20)
