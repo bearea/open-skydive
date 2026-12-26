@@ -1115,10 +1115,10 @@ class Session:
                 await self.report_stage(t, stage)
             if metrics:
                 elapsed = (loop.time() - started) * 1000
-                self.tasks.note(f"{metrics} · 路由总耗时 {elapsed:.1f} ms", t.id)
+                self.tasks.note(f"{metrics} · 意图识别总耗时 {elapsed:.1f} ms", t.id)
             elif model_stages:
                 elapsed = (loop.time() - started) * 1000
-                self.tasks.note(f"Qwen3-0.6B · {'、'.join(model_stages)} · 路由总耗时 {elapsed:.1f} ms", t.id)
+                self.tasks.note(f"Qwen3-0.6B · {'、'.join(model_stages)} · 意图识别总耗时 {elapsed:.1f} ms", t.id)
             return await result
         finally:
             result.cancel()
@@ -1147,7 +1147,7 @@ class Session:
                         from .parallel_intent import resolve as parallel_resolve
                         resolve = partial(parallel_resolve, platform=self.platform, last_scroll=self.last_scroll,
                                           now=self.clock.now())
-                        await self.report_stage(t, "Brain · BGE · Qwen3-0.6B 并行识别")
+                        await self.report_stage(t, "Brain 识别中 · BGE · Qwen3-0.6B")
                     previous = None
                     if self.last_local_app:
                         target, mode, at = self.last_local_app
@@ -1185,7 +1185,13 @@ class Session:
                               "app": "关闭标签页" if step.text.startswith("close_tab ") else "操作应用"
                               }.get(step.kind, "执行指令")
                     prefix = "模拟" if requested == "dry-run" else "执行"
-                    await self.report_stage(t, f"{prefix} {index}/{len(steps)} · {action}")
+                    if step.kind == "app":
+                        action = {"pause": "暂停音乐", "play": "播放音乐", "next_track": "切换下一首",
+                                  "previous_track": "切换上一首"}.get(step.text.partition(" ")[0], action)
+                    stage = f"{prefix} {index}/{len(steps)} · {action}"
+                    if requested != "dry-run" and len(steps) == 1 and step.kind == "app":
+                        stage = f"正在{action}"
+                    await self.report_stage(t, stage)
                     b.executor.calculator = step.kind == "calculate"
                     if step.kind == "website":
                         b.executor.navigation = step.text

@@ -182,7 +182,7 @@ def _media_action(text, names):
     # Bare music is playback. A named app or a window retains Cmd-W.
     stop = r"(?:关掉|关闭|关上|关了|关)(?:一下)?"
     audio = r"(?:正在播放的|当前的)?(?:音乐|歌|歌曲|音乐播放)"
-    if re.fullmatch(rf"(?:{stop}{audio}|(?:把|将)?{audio}{stop})", text):
+    if re.fullmatch(rf"(?:(?:{stop}|(?:暂停|停止)(?:播放)?){audio}|(?:把|将)?{audio}{stop})", text):
         player = names.get("音乐") or default
         return Intent("app", text=f"pause {player}") if player else None
     for action, pattern in _MEDIA.items():

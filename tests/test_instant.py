@@ -685,7 +685,7 @@ def test_teams_alias_targets_installed_client(text):
 
 @pytest.mark.parametrize("action,phrases", [
     ("play", ["播放音乐", "放首歌", "继续播放", "恢复播放", "放点音乐", "播放 QQ 音乐", "用QQ音乐放首歌", "音乐继续播放", "请帮我播放音乐吧", "QQ音乐，播放", "接着放"]),
-    ("pause", ["暂停音乐", "停止播放", "QQ音乐停一下", "暂停播放", "音乐停止播放"]),
+    ("pause", ["暂停音乐", "停止播放", "停止歌", "停止播放歌曲", "QQ音乐停一下", "暂停播放", "音乐停止播放"]),
     ("next_track", ["下一首", "下首歌", "切歌", "换一首", "换首歌", "QQ音乐下一曲", "播放下一首",
                     "放下一首歌。", "换下一首歌。", "帮我放下首", "播下1首歌", "切下一曲", "来下一首",
                     "请用 QQ 音乐放下一首歌曲", "放一下下一首歌", "跳到下一首"]),
@@ -712,3 +712,23 @@ def test_dictated_minimize_embedded_codex():
     assert instant.app_action("最小化。Codex。", {}) is None
     catalog["codex"] = "Codex"
     assert instant.app_action("最小化。Codex。", catalog).text == "minimize Codex"
+
+
+def test_play_then_stop_without_waiting_for_menu_confirmation(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        names = {"音乐": "QQMusic", "qq音乐": "QQMusic"}
+        async with client("background", app_names=names, provider="local-commands:qwen3-0.6b",
+                          decider="local") as (ws, session):
+            session.capabilities.update({"commands.only", "app.control"})
+            for text, verb, stage in [("播放音乐", "play", "正在播放音乐"), ("停止播放", "pause", "正在暂停音乐"),
+                                      ("放下一首", "next_track", "正在切换下一首")]:
+                await send(ws, "input.text.append", text=text)
+                await until(ws, "task.updated", progress=stage, title=text)
+                cmd = (await until(ws, "computer.commands"))["cmds"][0]
+                assert cmd["line"] == f'app "{verb} QQMusic"'
+                await ack(ws, cmd)
+                await until(ws, "task.updated", state="done", title=text)
+
+    asyncio.run(run())
