@@ -131,7 +131,7 @@ def test_held_modifier_runs_without_confirmation_but_delete_asks():
         async with client("background") as (ws, s):
             # Holding keys is not irreversible: no prompt (a prompt would
             # stall here until the 3 s timeout).
-            lines = ["hold cmd", "press q", "release cmd"]
+            lines = ["hold cmd", "press a", "release cmd"]
             work = asyncio.create_task(s.call("act", lines=lines))
             for line in lines:
                 command = (await until(ws, "computer.commands"))["cmds"][0]
@@ -144,6 +144,20 @@ def test_held_modifier_runs_without_confirmation_but_delete_asks():
             q = await until(ws, "confirm.request")
             await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
             assert "denied" in (await work)[-1]
+
+    asyncio.run(run())
+
+
+def test_command_q_needs_a_targeted_quit_even_with_confirmations_off():
+    async def run():
+        async with client("background", confirmations=False) as (ws, s):
+            assert "denied" in (await s.call("act", lines=["press cmd+q"]))[-1]
+            work = asyncio.create_task(s.call("act", lines=["hold cmd", "press q", "release cmd"]))
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"] == "hold cmd"
+            await ack(ws, command)
+            assert "denied" in (await asyncio.wait_for(work, 3))[-1]
+            assert not s.held
 
     asyncio.run(run())
 

@@ -1177,6 +1177,11 @@ class Session:
                         raise UnclearCommand(steps[0].text)
                     steps = [instant.window_policy(step) for step in steps]
                     self.tasks.note(f"{source} · " + " → ".join(f"{x.kind} {x.text}" for x in steps), t.id)
+                from .quit_policy import DENIED, permits_plan
+
+                # Preflight the whole plan before dispatching even its first step.
+                if not permits_plan(t.title if t.id in self.user_tasks else "", self.app_names, steps):
+                    raise UnclearCommand(DENIED)
                 batches = [instant.plan(step, frame.width, frame.height, self.pointer_px(frame)) for step in steps]
                 if "commands.only" in self.capabilities:
                     from .deletion import system_power
@@ -1204,6 +1209,8 @@ class Session:
                         b.executor.navigation = step.text
                     if step.kind == "app":
                         b.executor.app_action = step.text
+                        if step.text.startswith("quit "):
+                            b.executor.authorized_quit = step.text
                     await b.raw(lines)
                     failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
                     self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)

@@ -13,6 +13,7 @@ from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, element_text, parse_line
 from ..safety.gate import SafetyGate, Verdict
 from .deletion import destructive, system_power
+from .quit_policy import DENIED, untargeted_quit
 
 
 def target(cmd, frame):
@@ -97,6 +98,8 @@ class WireGate(SafetyGate):
         self.held = session.held
 
     async def assess(self, cmd, frame=None, context="", under=""):
+        if untargeted_quit(cmd, self.held):
+            return Verdict("deny", DENIED)
         if "commands.only" in getattr(self.s, "capabilities", ()) or getattr(self.s.cfg, "provider", "").startswith("rapid-mlx:"):
             keys = {k.removeprefix("right") for k in cmd.args.get("keys", [])}
             if (keys & {"power", "eject", "powerbutton"}
@@ -168,6 +171,7 @@ class WireSink(Executor):
         self.calculator = False
         self.navigation = None
         self.app_action = None
+        self.authorized_quit = None
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -178,6 +182,12 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
+        if cmd.verb in ("press", "hold") and untargeted_quit(cmd, set(s.held).union(self.held.keys)):
+            return ExecResult(cmd, error="not_requested")
+        if cmd.verb == "app" and cmd.args["text"].startswith("quit "):
+            if self.authorized_quit != cmd.args["text"]:
+                return ExecResult(cmd, error="not_requested")
+            self.authorized_quit = None
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb in ("task", "note"):
