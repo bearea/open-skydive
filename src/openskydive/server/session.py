@@ -1038,6 +1038,9 @@ class Session:
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
         "app_not_running": "应用没有运行",
+        "open_failed": "系统未能打开目标，请稍后再试",
+        "open_denied": "打开请求已取消或被系统拒绝",
+        "open_timeout": "系统未及时响应，请先检查应用是否已打开",
         "open_unconfirmed": "已请求打开，但未确认应用窗口显示",
         "chrome_tab_not_found": "没找到匹配的 Chrome 标签页",
         "chrome_tab_ambiguous": "有多个匹配的标签页，请说更完整的页面标题",

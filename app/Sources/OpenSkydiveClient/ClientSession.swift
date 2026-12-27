@@ -969,6 +969,8 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
+            backend.commandIsCurrent = { [weak self] in self?.generation == ticket }
+            defer { backend.commandIsCurrent = { true } }
             let out = cmd.calculator == true && backend.mode != .dryRun
                 ? backend.calculatorKey(command)
                 : backend.execute(command, mapping: mapping, navigate: cmd.navigate == true)

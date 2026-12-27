@@ -77,7 +77,7 @@ extension Executor {
         }
         var matches = runningInstances()
         if matches.isEmpty, action == "play", name == "QQMusic" {
-            if let error = performOpen(.app(path: path), mode == .drive) { return failure(error) }
+            if let error = openWithRetry(.app(path: path), mode == .drive) { return failure(error) }
             matches = runningInstances()
             for _ in 0..<20 {
                 if let instance = matches.first, instance.isFinishedLaunching,
@@ -89,7 +89,7 @@ extension Executor {
         guard matches.count <= 1 else { return failure("ambiguous_instance") }
         guard let app = matches.first else {
             if action == "activate" {
-                if let error = performOpen(.app(path: path), true) { return failure(error) }
+                if let error = openWithRetry(.app(path: path), true) { return failure(error) }
                 return ExecOutcome(ok: true, via: "workspace")
             }
             return failure("app_not_running")
@@ -219,7 +219,7 @@ extension Executor {
                 guard win.set(kAXMinimizedAttribute, kCFBooleanFalse) else { return failure("window_unsupported") }
                 _ = win.perform(kAXRaiseAction)
             }
-            if !app.isActive, let error = performOpen(.app(path: path), true) { return failure(error) }
+            if !app.isActive, let error = openWithRetry(.app(path: path), true) { return failure(error) }
             ok = true
         default: return failure("unknown_action")
         }

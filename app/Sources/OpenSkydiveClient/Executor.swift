@@ -484,28 +484,59 @@ public final class Executor {
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = activate
         let done = DispatchSemaphore(value: 0)
-        var failed = false
+        var failure: String?
         switch target {
         case .app(let path):
             ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { _, e in
-                failed = e != nil
+                failure = e.map { Executor.appLaunchFailure($0 as NSError) }
                 done.signal()
             }
         case .homepage(let url, let browserPath):
             ws.open([url], withApplicationAt: URL(fileURLWithPath: browserPath), configuration: cfg) { _, e in
-                failed = e != nil
+                failure = e.map { _ in "open_failed" }
                 done.signal()
             }
         case .folder(let path):
             // Finder, never the folder's default handler: a folder only ever shows in Finder.
             guard let finder = ws.urlForApplication(withBundleIdentifier: "com.apple.finder") else { return "open_failed" }
             ws.open([URL(fileURLWithPath: path, isDirectory: true)], withApplicationAt: finder, configuration: cfg) { _, e in
-                failed = e != nil
+                failure = e.map { _ in "open_failed" }
                 done.signal()
             }
         }
         if done.wait(timeout: .now() + 5) == .timedOut { return "open_timeout" }
-        return failed ? "open_failed" : nil
+        return failure
+    }
+
+    // LaunchServices can drop the connection to CoreServicesUIAgent mid-open.
+    // Keep explicit denials, cancellations and missing bundles out of the retry.
+    static func appLaunchFailure(_ error: NSError) -> String {
+        var cause: NSError? = error
+        for _ in 0..<5 {
+            guard let e = cause else { break }
+            switch (e.domain, e.code) {
+            case (NSCocoaErrorDomain, NSUserCancelledError), (NSCocoaErrorDomain, NSFileReadNoPermissionError),
+                 (NSPOSIXErrorDomain, Int(EACCES)), (NSPOSIXErrorDomain, Int(EPERM)),
+                 (NSOSStatusErrorDomain, Int(userCanceledErr)), (NSOSStatusErrorDomain, Int(permErr)):
+                return "open_denied"
+            case (NSCocoaErrorDomain, NSFileNoSuchFileError), (NSCocoaErrorDomain, NSFileReadNoSuchFileError),
+                 (NSPOSIXErrorDomain, Int(ENOENT)):
+                return "open_not_found"
+            default: cause = e.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+        }
+        return "open_failed"
+    }
+
+    var commandIsCurrent: () -> Bool = { true }
+
+    func openWithRetry(_ target: OpenTarget, _ activate: Bool) -> String? {
+        let error = performOpen(target, activate)
+        // A timed-out request may still finish. Never replay a URL or a folder.
+        guard case .app = target, error == "open_failed" else { return error }
+        Thread.sleep(forTimeInterval: 0.2)
+        guard commandIsCurrent() else { return "interrupted" }
+        return performOpen(target, activate)
     }
 
     /// With a target app, `open` may only bring that app forward.
@@ -564,7 +595,7 @@ public final class Executor {
         // The wrapped Yanxun app acknowledges a background launch while
         // remaining hidden. Require a visible window before reporting success.
         if case .app(let path) = target, Bundle(path: path)?.bundleIdentifier == Self.yanxunID {
-            if let err = performOpen(target, true) { return fail(err) }
+            if let err = openWithRetry(target, true) { return fail(err) }
             for attempt in 0..<50 {
                 let matches = NSRunningApplication.runningApplications(withBundleIdentifier: Self.yanxunID)
                 if matches.count > 1 { return fail("ambiguous_instance") }
@@ -582,7 +613,7 @@ public final class Executor {
             }
             return fail("open_unconfirmed")
         }
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
+        if let err = openWithRetry(target, mode == .drive) { return fail(err) }
         if let (root, tabs) = previous { rememberNewChromeTab(root, before: tabs) }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
