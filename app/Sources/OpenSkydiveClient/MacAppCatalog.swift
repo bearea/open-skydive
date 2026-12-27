@@ -155,6 +155,7 @@ struct MacAppCatalog {
 
     // Add speech aliases only when the corresponding bundle actually exists.
     private static let aliases: [String: [String]] = [
+        "Clash Verge": ["Clash"],
         "Google Chrome": ["浏览器", "谷歌浏览器", "Chrome", "Chrome浏览器"],
         "Safari": ["苹果浏览器", "Safari浏览器"], "Finder": ["访达"],
         "WeChat": ["微信"], "DingTalk": ["钉钉"], "TencentMeeting": ["腾讯会议"],

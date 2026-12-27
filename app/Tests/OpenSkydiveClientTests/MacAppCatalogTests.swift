@@ -20,6 +20,17 @@ import OpenSkydiveCore
     #expect(apps.names["钉钉"] == nil)
 }
 
+@Test func clashAliasFollowsInstalledBundleAndRespectsExactNames() {
+    let verge = MacAppCatalog.Entry(url: URL(fileURLWithPath: "/Applications/Clash Verge.app"), names: [])
+    let catalog = MacAppCatalog([verge])
+    #expect(catalog.names["clash"] == "Clash Verge")
+    #expect(catalog.names["clashverge"] == "Clash Verge")
+    #expect(catalog.resolve(" CLASH ", fallback: { _ in nil }) == .app(path: verge.url.path))
+    #expect(MacAppCatalog([]).names["clash"] == nil)
+    let exact = MacAppCatalog.Entry(url: URL(fileURLWithPath: "/Applications/Clash.app"), names: [])
+    #expect(MacAppCatalog([verge, exact]).names["clash"] == "Clash")
+}
+
 @Test func embeddedCodexAliasesResolveToTheHostUnlessAnExactAppExists() {
     let host = URL(fileURLWithPath: "/Applications/ChatGPT.app")
     let embedded = MacAppCatalog.Entry(url: host, names: ["ChatGPT Codex"])
