@@ -6,7 +6,9 @@ from contextvars import ContextVar
 from functools import lru_cache
 
 from .. import instant
+from . import spoken
 from .bge import MODEL as BGE_MODEL
+from .spoken_decoder import VerbDecoder
 
 # Scoped to a single worker call, including nested site lookups.
 progress = ContextVar("local_progress", default=lambda stage: None)
@@ -23,7 +25,7 @@ def with_progress(report, fn, *args):
 MODEL = BGE_MODEL.parent / "Qwen3-0.6B-4bit"
 
 ACTIONS = dict(开="open", 切="activate", 藏="hide", 显="restore", 缩="minimize", 关="close", 退="quit")
-SLOTS = "甲乙丙丁"
+SLOTS = spoken.SLOTS
 PROMPT = """你是Mac操作规划器。甲乙丙丁是应用代号。按要求的先后顺序输出操作和代号，每个应用出现一次，不要解释。
 开=打开启动，切=切换前台，藏=隐藏收起后台，显=恢复还原，缩=最小化，关=关闭窗口，退=退出程序。提问、叙述、否定、不支持或无法判断输出无。
 例子：
@@ -49,6 +51,7 @@ class Planner:
         self.prefix = self.tokens([self.system], False)
         self.cache = make_prompt_cache(self.model)
         mx.eval(self.model.model(mx.array([self.prefix]), cache=self.cache))
+        self.decoders = {}
         self.ids = {}
         for char in ''.join(ACTIONS) + '无' + SLOTS:
             token, = self.tokenizer.encode(char, add_special_tokens=False)
@@ -58,24 +61,60 @@ class Planner:
         return self.tokenizer.apply_chat_template(messages, tokenize=True,
                                                   add_generation_prompt=generate, enable_thinking=False)
 
+    def _verbs(self, sequence=False):
+        key = "sequence" if sequence else "single"
+        if key not in self.decoders:
+            self.decoders[key] = VerbDecoder(self, sequence)
+        return self.decoders[key]
+
+    @staticmethod
+    def _normalize(text):
+        text = re.sub(r"^(?:请|帮我|先)+", "", text)
+        text = re.sub(r"^(?:请)?运行(?=甲)", "启动", text)
+        text = re.sub(r"^回到(?=甲)", "切到", text)
+        text = re.sub(r"从最小化状态出来|从程序坞里拉回来", "恢复", text)
+        text = re.sub(r"取消隐藏|还原", "恢复", text)
+        return re.sub(r"^(?:开|看|看看|看一下)甲$", "打开甲", text)
+
     def plan(self, masked, clauses):
         if os.environ.get("OPENSKYDIVE_QWEN_PLANNING") == "joint":
             return self.generate(masked, len(clauses))
-        # Bind each explicitly ordered clause to its own target. Reuse the
-        # fixed system prefix only, never the previous request's prediction.
+        if not spoken.REF.search(masked):
+            return self.generate(masked, 1)
+        groups = spoken.phrases(masked, clauses)
+        if groups is None and len(clauses) > 1:
+            # The original short codes are most reliable for explicit steps.
+            parts = []
+            for slot, clause in zip(SLOTS, clauses):
+                result = self.generate(self._normalize(clause.replace(slot, "甲")), 1)
+                if not result:
+                    return ""
+                parts.append(result[0] + slot)
+            return "".join(parts)
+
+        progress.get()("Qwen3-0.6B · 规划操作")
+        slots = "".join(s for s in SLOTS if s in masked)
+        if groups is None and not spoken.REVISION.search(masked):
+            return self._verbs().predict(self._normalize(masked), slots, multi=bool(re.search(r"再(?!次)", masked)))
+        if not groups:
+            decoder = self._verbs(sequence=True)
+            if len(clauses) > 1:
+                parts = []
+                for slot, clause in zip(SLOTS, clauses):
+                    result = decoder.predict(self._normalize(clause.replace(slot, "甲")))
+                    if not result:
+                        return ""
+                    parts.append(result[0] + slot)
+                return "".join(parts)
+            return decoder.predict(self._normalize(masked), slots, multi=len(slots) > 1)
+        if sum(len(g.slots) for g in groups) > len(SLOTS):
+            return ""
         parts = []
-        for slot, clause in zip(SLOTS, clauses):
-            text = re.sub(r"^(?:请|帮我|先)+", "", clause.replace(slot, "甲"))
-            # Normalize overlapping verbs (e.g. "取消隐藏" means restore).
-            text = re.sub(r"^(?:请)?运行(?=甲)", "启动", text)
-            text = re.sub(r"^回到(?=甲)", "切到", text)
-            text = re.sub(r"从最小化状态出来|从程序坞里拉回来", "恢复", text)
-            text = re.sub(r"取消隐藏|还原", "恢复", text)
-            text = re.sub(r"^(?:开|看|看看|看一下)甲$", "打开甲", text)
-            result = self.generate(text, 1)
+        for phrase, objects in groups:
+            result = self._verbs().predict(self._normalize(phrase))
             if not result:
                 return ""
-            parts.append(result[0] + slot)
+            parts.extend(result[0] + slot for slot in objects)
         return "".join(parts)
 
     def generate(self, masked, count):
@@ -144,8 +183,8 @@ class WebsiteNotFound(Exception):
 SEPARATOR = r"[,;]?(?:接着|顺便|之后|然后|再(?!次)|并且|并|最后|同时)[,;]?|[,;]"
 
 
-def prepare(text, names):
-    from .intent_router import pattern, UNSUPPORTED
+def _bind(text, names):
+    from .intent_router import pattern
 
     if not names or len(text) > 100 or len(text.splitlines()) != 1:
         return None
@@ -166,6 +205,16 @@ def prepare(text, names):
     if re.search(r"[甲乙丙丁<>]|[a-z0-9]|[。！!]|聊天|定位|转账|支付|文档|截图|输入|访问|点击", rest.replace("dock", "")):
         return None
     masked = ''.join(part + SLOTS[i] for i, part in enumerate(pieces[:-1])) + pieces[-1]
+    return masked, targets
+
+
+def prepare(text, names):
+    from .intent_router import UNSUPPORTED
+
+    bound = _bind(text, names)
+    if not bound:
+        return None
+    masked, targets = bound
     # One explicitly named app per operation. Never truncate a compound request.
     clauses = re.split(SEPARATOR, masked)
     if len(clauses) != len(targets):
@@ -182,7 +231,7 @@ def consistent(action, clause):
     # Closing a window and quitting a process require explicit, distinct intent.
     if ("退出" in clause) != (action == "quit"):
         return False
-    close = re.search(r"关掉|关上|关闭|关一下|关下|关了|^关[甲乙丙丁]", clause)
+    close = re.search(r"关掉|关上|关闭|关一下|关下|关了|关窗口|^关[甲乙丙丁]", clause)
     if bool(close) != (action == "close"):
         return False
     # Reject a contradiction with an exact application command, but do not
@@ -209,6 +258,45 @@ def app_steps(prepared, *, prediction=None):
         action = ACTIONS.get(symbol)
         if not action or not consistent(action, clause):
             return None
+        steps.append(instant.Intent("open", text=target) if action == "open"
+                     else instant.Intent("app", text=f"{action} {target}"))
+    return steps
+
+
+def spoken_steps(text, names, inputs, prediction):
+    """Ground a shared verb, correction or repeated reference against the original catalog."""
+    from .intent_router import UNSUPPORTED, browser_request
+
+    masked, targets, clauses = inputs
+    if not prediction or not targets or _bind(text, names) != (masked, targets):
+        return None
+    # A website is a separate target, never a reference back to the browser.
+    if browser_request(text) or any(browser_request(part) for part in re.split(SEPARATOR, text)):
+        # A coordinated list of known apps (e.g. 浏览器和微信) has no URL argument.
+        if not spoken.LIST.search(masked) or re.search(r"打开(?![甲乙丙丁])|访问|进入|官网|网页", masked):
+            return None
+    groups = spoken.phrases(masked, clauses)
+    if groups is None and len(targets) == 1 and re.search(r"再(?!次)", masked):
+        groups = spoken.phrases(masked.replace("再", "然后"), clauses)
+    if not groups:
+        return None
+    # Check the original words too. Shortening “别打开” to a verb must not
+    # turn a negation, a website or a request about an account into an action.
+    check = re.sub(SEPARATOR, "", masked)
+    check = re.sub(r"不对|哦不|啊不", "", check)
+    if UNSUPPORTED.search(check) or re.search("播放|放歌|放音乐|音量|声音|计算|网址|页面|标签页", check):
+        return None
+    refs = [(slot, g.text) for g in groups for slot in g.slots]
+    if len(refs) > len(SLOTS) or len(prediction) != 2 * len(refs):
+        return None
+    steps = []
+    for (slot, phrase), symbol, actual in zip(refs, prediction[::2], prediction[1::2]):
+        action = ACTIONS.get(symbol)
+        if actual != slot or not action or slot not in SLOTS[:len(targets)]:
+            return None
+        if action != "quit" and not consistent(action, phrase):
+            return None
+        target = targets[SLOTS.index(slot)]
         steps.append(instant.Intent("open", text=target) if action == "open"
                      else instant.Intent("app", text=f"{action} {target}"))
     return steps

@@ -91,5 +91,8 @@ def resolve(text, names, calculator=False, previous=None, *, platform="macos", l
         return "Brain", [instant.Intent("notice", text=reason)]
     if exact:
         return "Brain", [exact]
+    steps = lp.spoken_steps(text, names, (masked, targets, clauses), prediction)
+    if steps:
+        return "Qwen3-0.6B Planner", steps
     return lp.resolve(text, names, calculator, previous,
                       proposals=((masked, targets, clauses), prediction, guesses))
