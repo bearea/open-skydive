@@ -74,7 +74,8 @@ final class FakeSink: PCMSink {
         // The same executor in Background does reach performOpen (the stubs are live).
         let bg = Executor(mode: .background, poster: RecordingPoster())
         var opened = 0
-        bg.resolveOpen = { _ in .app(path: "/Applications/Safari.app") }
+        bg.resolveOpen = { _ in .app(path: "/not-installed/Safari.app") }
+        bg.visibleForegroundPID = { _ in 4242 }
         bg.performOpen = { _, _ in opened += 1; return nil }
         #expect(bg.execute(.open(target: "Safari"), mapping: m).ok && opened == 1)
     }

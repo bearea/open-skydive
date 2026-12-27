@@ -15,12 +15,13 @@ import Testing
         e.chromePath = { "/Applications/Google Chrome.app" }
         e.resolveOpen = { name in
             switch name.lowercased() {
-            case "safari": return .app(path: "/Applications/Safari.app")
-            case "fixtureapp": return .app(path: "/tmp/FixtureApp.app")
+            case "safari": return .app(path: "/not-installed/Safari.app")
+            case "fixtureapp": return .app(path: "/not-installed/FixtureApp.app")
             case "downloads": return .folder(path: "/Homes/me/Downloads")
             default: return nil
             }
         }
+        e.visibleForegroundPID = { _ in 4242 }
         e.performOpen = { t, activate in
             opens.calls.append((t, activate))
             return nil
@@ -53,12 +54,15 @@ import Testing
         var out = executor(.dryRun, opens: opens).execute(.open(target: "Safari"), mapping: nil)
         #expect(out.ok && out.via == "dry-run" && out.observed["open"] == "app" && out.planned.isEmpty)
         #expect(opens.calls.isEmpty)
-        // Background opens without bringing it forward; drive brings it forward.
-        out = executor(.background, opens: opens).execute(.open(target: "Safari"), mapping: nil)
-        #expect(out.ok && out.via == "workspace")
-        out = executor(.drive, opens: opens).execute(.open(target: "downloads"), mapping: nil)
-        #expect(out.ok && out.observed["open"] == "folder")
-        #expect(opens.calls.map(\.1) == [false, true])
+        // Explicit app opens always request focus. Folders retain the mode policy.
+        for mode in [InputMode.background, .drive] {
+            let e = executor(mode, opens: opens)
+            out = e.execute(.open(target: "Safari"), mapping: nil)
+            #expect(out.ok && out.via == "workspace" && out.observed["open"] == "app")
+            out = e.execute(.open(target: "downloads"), mapping: nil)
+            #expect(out.ok && out.observed["open"] == "folder")
+        }
+        #expect(opens.calls.map(\.1) == [true, false, true, true])
         // Not found, in every mode, and no event is ever posted (Guide refuses
         // before it even looks the name up).
         for mode in InputMode.allCases {
@@ -66,29 +70,28 @@ import Testing
             let miss = e.execute(.open(target: "Nonexistent"), mapping: nil)
             #expect(!miss.ok && miss.error == (mode == .guide ? Executor.guideRefusal : "open_not_found") && e.postedCount == 0)
         }
-        #expect(opens.calls.count == 2)
+        #expect(opens.calls.count == 4)
     }
 
-    /// Background mode stopped on step 1 with `no_target_app`: `open "Safari"`
-    /// opened it without bringing it forward, and the next key had nowhere to
-    /// go. The app just opened now receives keys and typing.
+    /// Subsequent key events stay bound to the confirmed foreground process.
     @Test func afterABackgroundOpenKeysGoToThatApp() {
         let opens = Opens()
         let e = executor(.background, opens: opens)
-        e.runningPID = { $0 == "/Applications/Safari.app" ? 4242 : nil }
+        var polls = 0
+        e.visibleForegroundPID = { _ in
+            polls += 1
+            return polls == 1 ? nil : 4242
+        }
         #expect(e.lastPID == nil)
         #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
         #expect(e.lastPID == 4242 && e.targetPID(at: nil) == 4242)
         // A folder opens in Finder and names no app to type into.
         #expect(e.execute(.open(target: "downloads"), mapping: nil).ok)
         #expect(e.lastPID == 4242)
-        // An app that is not running yet (still launching) changes nothing.
-        e.runningPID = { _ in nil }
-        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok && e.lastPID == 4242)
+        #expect(polls == 2)
         // Dry-run and drive never retarget this way.
         for mode in [InputMode.dryRun, .drive] {
             let other = executor(mode, opens: opens)
-            other.runningPID = { _ in 4242 }
             #expect(other.execute(.open(target: "Safari"), mapping: nil).ok && other.lastPID == nil)
         }
     }

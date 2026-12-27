@@ -477,7 +477,7 @@ public final class Executor {
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
-    /// bring it forward (drive); background opens without taking focus.
+    /// bring it forward. Explicit app launches do this in both execution modes.
     /// Returns an error string or nil. Replaceable in tests.
     public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
         let ws = NSWorkspace.shared
@@ -549,9 +549,9 @@ public final class Executor {
     }
 
     /// `open "name"`: no input events. Dry-run resolves and reports only.
-    /// Background opens without bringing anything forward; drive brings it
-    /// forward. A session with a target app opens only that app. What the
-    /// brain gets back is the kind (app or folder), never another app's name.
+    /// Named apps come forward in both modes. Background navigation and
+    /// folders keep their original focus policy. A session with a target app
+    /// opens only that app. Only the target kind is sent back to the brain.
     var recentChromeTab: (AXNode, Double)?
     var chromePath: () -> String? = {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")?.path
@@ -576,8 +576,7 @@ public final class Executor {
         let appPath: String?
         switch target {
         case .app(let path):
-            kind = "app"
-            appPath = path
+            return controlResolvedApp("activate", name: name, path: path)
         case .homepage(_, let path):
             kind = "homepage"
             appPath = path
@@ -592,25 +591,19 @@ public final class Executor {
         }
         let t = clock.now()
         let previous = navigate && mode == .background ? chromeBeforeOpen() : nil
-        // The wrapped Yanxun app acknowledges a background launch while
-        // remaining hidden. Require a visible window before reporting success.
-        if case .app(let path) = target, Bundle(path: path)?.bundleIdentifier == Self.yanxunID {
-            if let err = openWithRetry(target, true) { return fail(err) }
-            return confirmForeground(since: t) {
-                NSRunningApplication.runningApplications(withBundleIdentifier: Self.yanxunID)
-            }
-        }
         if let err = openWithRetry(target, mode == .drive) { return fail(err) }
         if let (root, tabs) = previous { rememberNewChromeTab(root, before: tabs) }
-        // Background opens without bringing the app forward, so nothing says
-        // where the next keys go: a `press cmd+l` straight after `open
-        // "Safari"` came back as no_target_app, or went to the app used before.
-        // The app just opened is now the one that receives pointless commands
-        // (keys, typing) until a click names another.
+        // Keep subsequent background keystrokes bound to the browser.
         if mode == .background, let path = appPath, held.isEmpty, let pid = runningPID(path) {
             lastPID = pid
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
+    }
+
+    var visibleForegroundPID: (NSRunningApplication?) -> pid_t? = { app in
+        guard let app, !app.isTerminated, !app.isHidden, app.isActive,
+              Executor.hasVisibleWindow(app.processIdentifier) else { return nil }
+        return app.processIdentifier
     }
 
     // LaunchServices acknowledges the request before a window is necessarily
@@ -621,16 +614,14 @@ public final class Executor {
             guard commandIsCurrent() else { return ExecOutcome(ok: false, error: "interrupted", via: "none") }
             let matches = instances()
             if matches.count > 1 { return ExecOutcome(ok: false, error: "ambiguous_instance", via: "none") }
-            if let app = matches.first {
-                if !requestedFocus {
-                    if app.isHidden { _ = app.unhide() }
-                    if !app.isActive { _ = app.activate(options: []) }
-                    requestedFocus = true
-                }
-                if !app.isHidden, app.isActive, Self.hasVisibleWindow(app.processIdentifier) {
-                    if mode == .background && held.isEmpty { lastPID = app.processIdentifier }
-                    return ExecOutcome(ok: true, via: "workspace", postedAt: start, observed: ["open": "app"])
-                }
+            if !requestedFocus, let app = matches.first {
+                if app.isHidden { _ = app.unhide() }
+                if !app.isActive { _ = app.activate(options: []) }
+                requestedFocus = true
+            }
+            if let pid = visibleForegroundPID(matches.first) {
+                if mode == .background && held.isEmpty { lastPID = pid }
+                return ExecOutcome(ok: true, via: "workspace", postedAt: start, observed: ["open": "app"])
             }
             Thread.sleep(forTimeInterval: 0.06)
         }

@@ -62,8 +62,19 @@ extension Executor {
         let apps = MacAppCatalog.installed()
         guard apps.names.values.contains(name),
               case .app(let path) = apps.resolve(name, fallback: { _ in nil }) else { return failure("unknown_app") }
+        return controlResolvedApp(requested, name: name, path: path)
+    }
+
+    // Both explicit open and activate operate on the already-resolved bundle.
+    // Preserve its exact path, including standalone, localized and wrapped apps.
+    func controlResolvedApp(_ requested: String, name: String, path: String) -> ExecOutcome {
+        func failure(_ reason: String) -> ExecOutcome { ExecOutcome(ok: false, error: reason, via: "none") }
+        guard mode != .guide else { return failure(Self.guideRefusal) }
         guard isTargetApp(path) else { return failure("off_target_app") }
-        if mode == .dryRun { return ExecOutcome(ok: true, via: "dry-run") }
+        if mode == .dryRun {
+            return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(),
+                               observed: requested == "activate" ? ["open": "app"] : [:])
+        }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         let wrapped = MacAppCatalog.wrappedBundle(url)
         let identifier = wrapped == nil ? nil : Bundle(url: url)?.bundleIdentifier
