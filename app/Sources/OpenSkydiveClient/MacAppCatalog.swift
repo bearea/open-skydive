@@ -27,7 +27,12 @@ struct MacAppCatalog {
             let base = entry.url.deletingPathExtension().lastPathComponent
             guard !base.isEmpty, base.count <= 190, !base.contains(where: { $0.isNewline }) else { continue }
             let target = OpenTarget.folders[base.lowercased()] == nil ? base : base + ".app"
-            for (priority, aliases) in [[base, base + ".app"], Self.aliases[base] ?? [], entry.names].enumerated() {
+            var spoken = Self.aliases[base] ?? []
+            // Only alias the window-owning host when embedded Codex was detected.
+            if base == "ChatGPT", entry.names.contains("ChatGPT Codex") {
+                spoken += ["Codex", "GPT"]
+            }
+            for (priority, aliases) in [[base, base + ".app"], spoken, entry.names].enumerated() {
                 for alias in aliases {
                     let k = Self.key(alias)
                     guard !k.isEmpty, k.count <= 200, !k.contains("/") else { continue }

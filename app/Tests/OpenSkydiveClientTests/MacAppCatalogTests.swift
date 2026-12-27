@@ -20,6 +20,23 @@ import OpenSkydiveCore
     #expect(apps.names["钉钉"] == nil)
 }
 
+@Test func embeddedCodexAliasesResolveToTheHostUnlessAnExactAppExists() {
+    let host = URL(fileURLWithPath: "/Applications/ChatGPT.app")
+    let embedded = MacAppCatalog.Entry(url: host, names: ["ChatGPT Codex"])
+    let catalog = MacAppCatalog([embedded])
+    let plain = MacAppCatalog([.init(url: host, names: ["ChatGPT"])])
+    for alias in ["codex", "gpt"] {
+        #expect(catalog.names[alias] == "ChatGPT")
+        #expect(plain.names[alias] == nil)
+    }
+    for name in ["Codex", "G P T", "chatgptcodex", "ChatGPT"] {
+        #expect(catalog.resolve(name, fallback: { _ in nil }) == .app(path: host.path))
+    }
+    let separate = MacAppCatalog([embedded, .init(url: URL(fileURLWithPath: "/Applications/Codex.app"), names: [])])
+    #expect(separate.names["codex"] == "Codex")
+    #expect(separate.names["gpt"] == "ChatGPT")
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_LOCAL_CATALOG"] == "1"))
 func verifyInstalledAppCatalog() throws {
     let apps = MacAppCatalog.installed()
