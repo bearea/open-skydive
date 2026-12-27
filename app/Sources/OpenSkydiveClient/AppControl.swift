@@ -23,6 +23,10 @@ extension Executor {
         return result
     }
 
+    static func hasVisibleWindow(_ pid: pid_t) -> Bool {
+        visibleAppWindows(pid)?.values.contains { $0.width > 1 && $0.height > 1 } == true
+    }
+
     static let trackLabels = [
         "next_track": ["下一首", "下一曲", "Next Track", "Next Song"],
         "previous_track": ["上一首", "上一曲", "Previous Track", "Previous Song"]
@@ -75,6 +79,7 @@ extension Executor {
                     running.deletingLastPathComponent().lastPathComponent == "Wrapper"
             }
         }
+        let started = clock.now()
         var matches = runningInstances()
         if matches.isEmpty, action == "play", name == "QQMusic" {
             if let error = openWithRetry(.app(path: path), mode == .drive) { return failure(error) }
@@ -90,7 +95,7 @@ extension Executor {
         guard let app = matches.first else {
             if action == "activate" {
                 if let error = openWithRetry(.app(path: path), true) { return failure(error) }
-                return ExecOutcome(ok: true, via: "workspace")
+                return confirmForeground(since: started, instances: runningInstances)
             }
             return failure("app_not_running")
         }
@@ -214,13 +219,17 @@ extension Executor {
             if ok && action == "pause" { return checkingPause(pid: pid, via: "playback-button") }
         case "activate", "restore":
             if app.isHidden { _ = app.unhide() }
-            if let win = root.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }),
-               action == "restore" || root.allWindows.allSatisfy({ ($0.attr(kAXMinimizedAttribute) as? Bool) == true }) {
+            let windows = root.allWindows
+            if let win = windows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }),
+               action == "restore" || !Self.hasVisibleWindow(app.processIdentifier) {
                 guard win.set(kAXMinimizedAttribute, kCFBooleanFalse) else { return failure("window_unsupported") }
                 _ = win.perform(kAXRaiseAction)
             }
-            if !app.isActive, let error = openWithRetry(.app(path: path), true) { return failure(error) }
-            ok = true
+            // Reopen even an active process if its last window was closed.
+            if !app.isActive || !Self.hasVisibleWindow(app.processIdentifier) {
+                if let error = openWithRetry(.app(path: path), true) { return failure(error) }
+            }
+            return confirmForeground(since: started, instances: runningInstances)
         default: return failure("unknown_action")
         }
         return ok ? ExecOutcome(ok: true, via: "app-control") : failure("app_action_refused")

@@ -117,12 +117,15 @@ def test_short_commands_and_prohibited_power_requests(monkeypatch):
     from openskydive.server.dispatch import WireGate
 
     async def run():
-        names = {**NAMES, "teams": "360Teams"}
+        names = {**NAMES, "teams": "360Teams", "antigravity": "Antigravity", "gpt": "ChatGPT"}
         async with client("background", app_names=names, provider="local-commands:qwen3-0.6b", decider="local") as (ws, s):
             s.capabilities.update({"commands.only", "app.control"})
-            for text in ("开微信", "看微信。", "看 Teams", "看teams"):
-                target = "360Teams" if "teams" in text.lower() else "WeChat"
-                assert await replay(ws, text) == ("done", [f'open "{target}"'])
+            assert await replay(ws, "开微信") == ("done", ['open "WeChat"'])
+            assert await replay(ws, "打开 Antigravity") == ("done", ['open "Antigravity"'])
+            for text, target in (("看看Antigravity。", "Antigravity"), ("看一下 GPT。", "ChatGPT"),
+                                 ("看微信。", "WeChat"), ("看 Teams", "360Teams"), ("看teams", "360Teams"),
+                                 ("帮我看下微信", "WeChat"), ("看一看计算器", "Calculator")):
+                assert await replay(ws, text) == ("done", [f'app "activate {target}"'])
             for text in ("先开微信再重启电脑", "关闭电脑", "关 机", "restart my Mac", "shutdown -h now", "reboot"):
                 assert await replay(ws, text) == ("stopped", [])
             gate = WireGate(s, None)

@@ -596,22 +596,9 @@ public final class Executor {
         // remaining hidden. Require a visible window before reporting success.
         if case .app(let path) = target, Bundle(path: path)?.bundleIdentifier == Self.yanxunID {
             if let err = openWithRetry(target, true) { return fail(err) }
-            for attempt in 0..<50 {
-                let matches = NSRunningApplication.runningApplications(withBundleIdentifier: Self.yanxunID)
-                if matches.count > 1 { return fail("ambiguous_instance") }
-                if let app = matches.first {
-                    if app.isHidden { _ = app.unhide() }
-                    if attempt == 0 && !app.isActive { _ = app.activate(options: []) }
-                    if !app.isHidden, app.isActive,
-                       let windows = Self.visibleAppWindows(app.processIdentifier),
-                       windows.values.contains(where: { $0.width > 1 && $0.height > 1 }) {
-                        if mode == .background && held.isEmpty { lastPID = app.processIdentifier }
-                        return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
-                    }
-                }
-                Thread.sleep(forTimeInterval: 0.06)
+            return confirmForeground(since: t) {
+                NSRunningApplication.runningApplications(withBundleIdentifier: Self.yanxunID)
             }
-            return fail("open_unconfirmed")
         }
         if let err = openWithRetry(target, mode == .drive) { return fail(err) }
         if let (root, tabs) = previous { rememberNewChromeTab(root, before: tabs) }
@@ -624,6 +611,30 @@ public final class Executor {
             lastPID = pid
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
+    }
+
+    // LaunchServices acknowledges the request before a window is necessarily
+    // ready. Confirm the same process in the foreground, without reading pixels.
+    func confirmForeground(since start: Double, instances: () -> [NSRunningApplication]) -> ExecOutcome {
+        var requestedFocus = false
+        for _ in 0..<50 {
+            guard commandIsCurrent() else { return ExecOutcome(ok: false, error: "interrupted", via: "none") }
+            let matches = instances()
+            if matches.count > 1 { return ExecOutcome(ok: false, error: "ambiguous_instance", via: "none") }
+            if let app = matches.first {
+                if !requestedFocus {
+                    if app.isHidden { _ = app.unhide() }
+                    if !app.isActive { _ = app.activate(options: []) }
+                    requestedFocus = true
+                }
+                if !app.isHidden, app.isActive, Self.hasVisibleWindow(app.processIdentifier) {
+                    if mode == .background && held.isEmpty { lastPID = app.processIdentifier }
+                    return ExecOutcome(ok: true, via: "workspace", postedAt: start, observed: ["open": "app"])
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.06)
+        }
+        return ExecOutcome(ok: false, error: "open_unconfirmed", via: "none")
     }
 
     // MARK: - copy X Y W H

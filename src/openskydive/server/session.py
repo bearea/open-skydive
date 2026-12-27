@@ -1201,7 +1201,7 @@ class Session:
                               }.get(step.kind, "执行指令")
                     prefix = "模拟" if requested == "dry-run" else "执行"
                     if step.kind == "app":
-                        action = {"volume": "调节系统音量", "pause": "暂停音乐", "play": "播放音乐", "next_track": "切换下一首",
+                        action = {"activate": "切换到应用", "volume": "调节系统音量", "pause": "暂停音乐", "play": "播放音乐", "next_track": "切换下一首",
                                   "previous_track": "切换上一首"}.get(step.text.partition(" ")[0], action)
                     stage = f"{prefix} {index}/{len(steps)} · {action}"
                     if requested != "dry-run" and len(steps) == 1 and step.kind == "app":

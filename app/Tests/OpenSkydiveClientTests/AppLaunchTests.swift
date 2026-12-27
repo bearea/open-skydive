@@ -29,6 +29,13 @@ import OpenSkydiveCore
         }
     }
 
+    @Test func foregroundRequestDoesNotSucceedOnLaunchAcknowledgementAlone() {
+        let e = Executor(mode: .background)
+        let result = e.confirmForeground(since: e.clock.now()) { [] }
+        #expect(!result.ok && result.error == "open_unconfirmed")
+        #expect(e.lastPID == nil)
+    }
+
     @Test func stoppedCommandsDoNotLaunchAgain() {
         let e = Executor(mode: .background)
         var calls = 0

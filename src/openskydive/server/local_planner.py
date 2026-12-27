@@ -74,7 +74,9 @@ class Planner:
         text = re.sub(r"^回到(?=甲)", "切到", text)
         text = re.sub(r"从最小化状态出来|从程序坞里拉回来", "恢复", text)
         text = re.sub(r"取消隐藏|还原", "恢复", text)
-        return re.sub(r"^(?:开|看|看看|看一下)甲$", "打开甲", text)
+        if (view := instant.VIEW_APP.fullmatch(text)) and view[1] == "甲":
+            return "切到甲"
+        return "打开甲" if text == "开甲" else text
 
     def plan(self, masked, clauses):
         if os.environ.get("OPENSKYDIVE_QWEN_PLANNING") == "joint":

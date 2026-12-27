@@ -153,6 +153,11 @@ _MAC_LAUNCH = re.compile(
 )
 
 
+# An explicit request to see a named app needs a foreground window, even
+# in Background. Longer requests about a site or content still go to the router.
+VIEW_APP = re.compile(r"(?:我想|让我)?(?:去)?(?:看一看|看看|查看|看下|看)(?:一下)?(?:我的)?(.+?)(?:吧|呢|吗)?")
+
+
 _ACTIONS = {
     "关闭": "close", "关掉": "close", "关上": "close", "关了": "close", "关": "close", "退出": "quit",
     "隐藏": "hide", "最小化": "minimize", "缩小到程序坞": "minimize",
@@ -240,6 +245,8 @@ def app_action(text: str, names: dict[str, str]) -> Intent | None:
         return Intent("app", text=f"volume {level}")
     if media := _media_action(compact, names):
         return media
+    if (view := VIEW_APP.fullmatch(compact)) and (target := names.get(view[1])):
+        return Intent("app", text=f"activate {target}")
     if m := re.fullmatch(rf"({_ACTION})(?:一下)?(.+)", compact):
         action, name = _ACTIONS[m[1]], m[2]
     elif m := re.fullmatch(rf"(?:把|将)?(.+?)({_ACTION})", compact):
