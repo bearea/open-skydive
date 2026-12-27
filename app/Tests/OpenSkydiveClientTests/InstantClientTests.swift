@@ -12,7 +12,7 @@ import Testing
 
     func executor(_ mode: InputMode, target: String? = nil, opens: Opens) -> Executor {
         let e = Executor(mode: mode, targetApp: target)
-        e.chromePath = { "/Applications/Google Chrome.app" }
+        e.chromePath = { "/not-installed/Google Chrome.app" }
         e.resolveOpen = { name in
             switch name.lowercased() {
             case "safari": return .app(path: "/not-installed/Safari.app")
@@ -22,6 +22,7 @@ import Testing
             }
         }
         e.visibleForegroundPID = { _ in 4242 }
+        e.chromePageLoaded = { _, _ in true }
         e.performOpen = { t, activate in
             opens.calls.append((t, activate))
             return nil
@@ -45,7 +46,7 @@ import Testing
             let e = executor(mode, target: "Google Chrome", opens: opens)
             #expect(e.execute(cmd, mapping: nil, navigate: true).ok)
         }
-        #expect(opens.calls.map(\.1) == [false, true])
+        #expect(opens.calls.map(\.1) == [true, true])
     }
 
     @Test func openFollowsTheMode() {

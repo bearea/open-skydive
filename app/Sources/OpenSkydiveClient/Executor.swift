@@ -549,9 +549,11 @@ public final class Executor {
     }
 
     /// `open "name"`: no input events. Dry-run resolves and reports only.
-    /// Named apps come forward in both modes. Background navigation and
-    /// folders keep their original focus policy. A session with a target app
+    /// Named apps and web pages come forward in both modes. Folders
+    /// keep their original focus policy. A session with a target app
     /// opens only that app. Only the target kind is sent back to the brain.
+    var chromePageLoaded: (pid_t, URL) -> Bool = Executor.isChromePageLoaded
+    var chromePageTimeout: TimeInterval = 6
     var recentChromeTab: (AXNode, Double)?
     var chromePath: () -> String? = {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")?.path
@@ -572,32 +574,24 @@ public final class Executor {
             guard let resolved = resolveOpen(name) else { return fail("open_not_found") }
             target = resolved
         }
-        let kind: String
-        let appPath: String?
         switch target {
         case .app(let path):
             return controlResolvedApp("activate", name: name, path: path)
-        case .homepage(_, let path):
-            kind = "homepage"
-            appPath = path
+        case .homepage(let url, let path):
+            guard isTargetApp(path) else { return fail("off_target_app") }
+            if mode == .dryRun {
+                return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": "homepage"])
+            }
+            return openChromePage(url, path: path)
         case .folder:
-            kind = "folder"
-            appPath = nil
             if targetApp != nil { return fail("off_target_app") }
+            if mode == .dryRun {
+                return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": "folder"])
+            }
+            let t = clock.now()
+            if let err = performOpen(target, mode == .drive) { return fail(err) }
+            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": "folder"])
         }
-        if let appPath, !isTargetApp(appPath) { return fail("off_target_app") }
-        if mode == .dryRun {
-            return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
-        }
-        let t = clock.now()
-        let previous = navigate && mode == .background ? chromeBeforeOpen() : nil
-        if let err = openWithRetry(target, mode == .drive) { return fail(err) }
-        if let (root, tabs) = previous { rememberNewChromeTab(root, before: tabs) }
-        // Keep subsequent background keystrokes bound to the browser.
-        if mode == .background, let path = appPath, held.isEmpty, let pid = runningPID(path) {
-            lastPID = pid
-        }
-        return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
     }
 
     var visibleForegroundPID: (NSRunningApplication?) -> pid_t? = { app in
@@ -608,9 +602,11 @@ public final class Executor {
 
     // LaunchServices acknowledges the request before a window is necessarily
     // ready. Confirm the same process in the foreground, without reading pixels.
-    func confirmForeground(since start: Double, instances: () -> [NSRunningApplication]) -> ExecOutcome {
+    func confirmForeground(since start: Double, page: URL? = nil, instances: () -> [NSRunningApplication]) -> ExecOutcome {
         var requestedFocus = false
-        for _ in 0..<50 {
+        var failure = "open_unconfirmed"
+        let deadline = clock.now() + (page == nil ? 3 : chromePageTimeout)
+        repeat {
             guard commandIsCurrent() else { return ExecOutcome(ok: false, error: "interrupted", via: "none") }
             let matches = instances()
             if matches.count > 1 { return ExecOutcome(ok: false, error: "ambiguous_instance", via: "none") }
@@ -620,12 +616,17 @@ public final class Executor {
                 requestedFocus = true
             }
             if let pid = visibleForegroundPID(matches.first) {
-                if mode == .background && held.isEmpty { lastPID = pid }
-                return ExecOutcome(ok: true, via: "workspace", postedAt: start, observed: ["open": "app"])
+                if let page, !chromePageLoaded(pid, page) {
+                    failure = "chrome_page_unconfirmed"
+                } else {
+                    if mode == .background && held.isEmpty { lastPID = pid }
+                    return ExecOutcome(ok: true, via: "workspace", postedAt: start,
+                                       observed: ["open": page == nil ? "app" : "homepage"])
+                }
             }
             Thread.sleep(forTimeInterval: 0.06)
-        }
-        return ExecOutcome(ok: false, error: "open_unconfirmed", via: "none")
+        } while clock.now() < deadline
+        return ExecOutcome(ok: false, error: failure, via: "none")
     }
 
     // MARK: - copy X Y W H

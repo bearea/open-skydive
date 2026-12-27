@@ -38,13 +38,91 @@ extension Executor {
         return budget > 0 ? tabs : []
     }
 
-    func chromeBeforeOpen() -> (AXNode, [ChromeTab])? {
+    // Compare only locally. Never send observed URLs, titles or login parameters
+    // back to the Brain. A different path or hash route is a different page.
+    static func matchesPage(_ actual: URL, requested: URL) -> Bool {
+        guard let want = URLComponents(url: requested, resolvingAgainstBaseURL: false),
+              let got = URLComponents(url: actual, resolvingAgainstBaseURL: false),
+              let host = want.host?.lowercased(), !host.isEmpty,
+              let observed = got.host?.lowercased(), got.user == nil, got.password == nil,
+              let scheme = want.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let loaded = got.scheme?.lowercased(),
+              scheme == loaded || (scheme == "http" && loaded == "https"),
+              host == observed || observed == "www." + host || host == "www." + observed else { return false }
+        func port(_ c: URLComponents) -> Int? {
+            c.port == (c.scheme?.lowercased() == "https" ? 443 : 80) ? nil : c.port
+        }
+        func route(_ raw: String) -> [String] {
+            var parts = raw.split(separator: "/", omittingEmptySubsequences: false)
+            if parts.last == "" { parts.removeLast() }
+            return parts.map { String($0).removingPercentEncoding ?? String($0) }
+        }
+        let path = want.percentEncodedPath.isEmpty ? "/" : want.percentEncodedPath
+        let current = got.percentEncodedPath.isEmpty ? "/" : got.percentEncodedPath
+        guard port(want) == port(got), route(path) == route(current) else { return false }
+        let fragment = got.percentEncodedFragment?.components(separatedBy: "?").first ?? ""
+        return route(want.percentEncodedFragment ?? "") == route(fragment)
+    }
+
+    static func isChromePageLoaded(pid: pid_t, requested: URL) -> Bool {
+        let root = AXNode.application(pid: pid)
+        guard let main = root.node(kAXMainWindowAttribute),
+              main.attr(kAXMinimizedAttribute) as? Bool != true,
+              let document = main.string(kAXDocumentAttribute), let url = URL(string: document),
+              matchesPage(url, requested: requested) else { return false }
+        // AXDocument can change before navigation commits. Require a loaded
+        // top-level web area too. Stop at the page boundary, never scan content.
+        var budget = 120
+        func loaded(_ node: AXNode, depth: Int) -> Bool {
+            guard depth < 18, budget > 0 else { return false }
+            budget -= 1
+            switch node.role {
+            case "AXWebArea":
+                guard node.attr("AXLoaded") as? Bool == true,
+                      let active = node.attr("AXURL") as? URL else { return false }
+                return matchesPage(active, requested: requested)
+            case "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup":
+                return node.children.contains { loaded($0, depth: depth + 1) }
+            default: return false
+            }
+        }
+        return loaded(main, depth: 0) && main.string(kAXDocumentAttribute) == document
+    }
+
+    func openChromePage(_ url: URL, path: String) -> ExecOutcome {
+        let bundle = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        func instances() -> [NSRunningApplication] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").filter {
+                !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath() == bundle
+            }
+        }
         recentChromeTab = nil
-        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome")
-        guard apps.count == 1, let app = apps.first else { return nil }
-        let root = AXNode.application(pid: app.processIdentifier)
-        let tabs = chromeTabs(root)
-        return tabs.isEmpty ? nil : (root, tabs)
+        let apps = instances()
+        guard apps.count <= 1 else { return ExecOutcome(ok: false, error: "ambiguous_instance", via: "none") }
+        let root = apps.first.map { AXNode.application(pid: $0.processIdentifier) }
+        // Chrome can put a new tab in its minimized main window and leave it
+        // in the Dock, even when the URL request asks for activation.
+        if let app = apps.first, let root {
+            if app.isHidden { _ = app.unhide() }
+            let main = root.node(kAXMainWindowAttribute) ?? root.node(kAXFocusedWindowAttribute)
+            let window = main ?? (Self.hasVisibleWindow(app.processIdentifier) ? nil : root.windows.first)
+            if let window, window.attr(kAXMinimizedAttribute) as? Bool == true {
+                guard window.set(kAXMinimizedAttribute, kCFBooleanFalse) else {
+                    return ExecOutcome(ok: false, error: "window_unsupported", via: "none")
+                }
+                _ = window.perform(kAXRaiseAction)
+            }
+        }
+        let before = mode == .background ? root.map(chromeTabs) ?? [] : []
+        guard commandIsCurrent() else { return ExecOutcome(ok: false, error: "interrupted", via: "none") }
+        let start = clock.now()
+        // Submit the URL once. A slow or redirected page must not create duplicate tabs.
+        if let error = performOpen(.homepage(url: url, browserPath: path), true) {
+            return ExecOutcome(ok: false, error: error, via: "none")
+        }
+        let result = confirmForeground(since: start, page: url, instances: instances)
+        if result.ok, let root, !before.isEmpty { rememberNewChromeTab(root, before: before) }
+        return result
     }
 
     // Keep a short-lived AX identity only when our navigation added exactly
@@ -58,7 +136,7 @@ extension Executor {
             let added = after.filter { candidate in
                 !before.contains { CFEqual(candidate.node.element, $0.node.element) }
             }
-            if added.count == 1 { recentChromeTab = (added[0].node, clock.now()) }
+            if added.count == 1 && added[0].selected { recentChromeTab = (added[0].node, clock.now()) }
             return
         }
     }

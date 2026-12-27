@@ -1042,6 +1042,7 @@ class Session:
         "open_denied": "打开请求已取消或被系统拒绝",
         "open_timeout": "系统未及时响应，请先检查应用是否已打开",
         "open_unconfirmed": "已请求打开，但未确认应用窗口显示",
+        "chrome_page_unconfirmed": "未确认 Chrome 前台已打开目标网页，请检查加载状态或登录跳转",
         "chrome_tab_not_found": "没找到匹配的 Chrome 标签页",
         "chrome_tab_ambiguous": "有多个匹配的标签页，请说更完整的页面标题",
         "chrome_tab_close_unavailable": "无法操作 Chrome 标签页的关闭按钮",
