@@ -432,6 +432,7 @@
         "task_id": {"type": ["integer", "string"]},
         "state": {"enum": ["active", "queued", "done", "stopped"]},
         "title": {"type": "string"},
+        "progress": {"type": "string", "description": "Transient recognition or execution status for the current task."},
         "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
         "origin": {"enum": ["user", "model"], "description": "user: typed, spoken or re-activated in the app; model: added by the model, delegated by the Live model or started by an MCP client; re-activation keeps the origin. Memory keeps only user tasks."}
       },
