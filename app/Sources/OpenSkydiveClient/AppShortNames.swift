@@ -13,7 +13,9 @@ enum AppShortNames {
         pattern: #"[A-Z]+(?=[A-Z][a-z]|[^a-zA-Z]|$)|[A-Z]?[a-z]+|[0-9]+|\p{Han}+"#
     )
     private static let vendors: Set<String> = ["apple", "google", "microsoft", "adobe"]
-    private static let generic: Set<String> = [
+    // Exclude these from inference only. An installed QQ.app still owns "QQ".
+    private static let excluded: Set<String> = [
+        "dd", "ys", "wb", "qq",
         "app", "system", "local", "the", "open", "new",
         "file", "code", "visual", "audio", "image", "screen", "digital", "about", "appstore",
         "is", "it", "of", "on", "to", "go", "in", "as", "an", "at", "do", "or", "no", "ok", "my"
@@ -66,7 +68,7 @@ enum AppShortNames {
         }
         let key = MacAppCatalog.key(raw)
         let aliases = result.map(MacAppCatalog.key).filter {
-            $0.count >= 2 && !generic.contains($0) && !vendors.contains($0) && $0 != key && OpenTarget.folders[$0] == nil
+            $0.count >= 2 && !excluded.contains($0) && !vendors.contains($0) && $0 != key && OpenTarget.folders[$0] == nil
         }
         cache.setObject(aliases as NSArray, forKey: cacheKey)
         return aliases

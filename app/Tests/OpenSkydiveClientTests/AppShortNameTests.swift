@@ -10,16 +10,31 @@ import OpenSkydiveCore
 
     @Test func shortNamesUseWordBoundariesAndInitials() {
         let apps = MacAppCatalog([entry("Clash Verge"), entry("DSH NEXT"), entry("CC Switch"),
-                                  entry("Visual Studio Code"), entry("WorkBuddy"), entry("QQMusic")])
+                                  entry("Visual Studio Code"), entry("PixPin"), entry("QQMusic")])
         for (key, target) in [("clash", "Clash Verge"), ("dsh", "DSH NEXT"), ("cc", "CC Switch"),
                               ("vscode", "Visual Studio Code"), ("vsc", "Visual Studio Code"),
-                              ("wb", "WorkBuddy"), ("qq", "QQMusic")] {
+                              ("pp", "PixPin"), ("qm", "QQMusic")] {
             #expect(apps.names[key] == target)
             #expect(apps.resolve(key.uppercased(), fallback: { _ in nil }) == .app(path: "/Applications/\(target).app"))
         }
         #expect(apps.names["code"] == nil)
         #expect(apps.names["c"] == nil)
         #expect(apps.names["music"] == nil)
+    }
+
+    @Test func reservedInitialsDoNotReplaceRealProductNames() {
+        let apps = MacAppCatalog([entry("DingTalk", "钉钉"), entry("Yunshu", "云枢"),
+                                  entry("WorkBuddy"), entry("QQMusic", "QQ音乐")])
+        for alias in ["dd", "ys", "wb", "qq"] {
+            #expect(apps.names[alias] == nil)
+            #expect(apps.resolve(alias.uppercased(), fallback: { _ in nil }) == nil)
+        }
+        #expect(apps.names["钉钉"] == "DingTalk")
+        #expect(apps.names["云枢"] == "Yunshu")
+        #expect(apps.names["workbuddy"] == "WorkBuddy")
+        #expect(apps.names["qq音乐"] == "QQMusic")
+        #expect(apps.names["qqmusic"] == "QQMusic")
+        #expect(apps.names["音乐"] == "QQMusic")
     }
 
     @Test func productNamesAndInitialsWorkWithoutTheVendor() {
