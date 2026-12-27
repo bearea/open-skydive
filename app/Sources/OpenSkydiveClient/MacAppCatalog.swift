@@ -21,6 +21,7 @@ struct MacAppCatalog {
         // An application's actual filename wins over another bundle's display
         // name (e.g. WeChat MCP also advertises itself as WeChat).
         var commands: [String: String] = [:]
+        var sources: [String: Set<String>] = [:]
         var choices: [String: [Int: Set<String>]] = [:]
         for entry in entries {
             let path = entry.url.path
@@ -32,6 +33,8 @@ struct MacAppCatalog {
             if base == "ChatGPT", entry.names.contains("ChatGPT Codex") {
                 spoken += ["Codex", "GPT"]
             }
+            let chinese = spoken.filter { $0.unicodeScalars.contains(where: { $0.properties.isIdeographic }) }
+            sources[path] = Set([base] + entry.names + chinese)
             for (priority, aliases) in [[base, base + ".app"], spoken, entry.names].enumerated() {
                 for alias in aliases {
                     let k = Self.key(alias)
@@ -49,6 +52,23 @@ struct MacAppCatalog {
         }
         for (key, groups) in choices {
             guard let priority = groups.keys.min(), let paths = groups[priority] else { continue }
+            guard paths.count == 1, let path = paths.first else { ambiguous.insert(key); continue }
+            names[key] = commands[path]
+            targets[key] = path
+        }
+
+        // Derive only from names this bundle actually won. An auxiliary app
+        // advertising the same name must not shadow the owner's initials.
+        var inferred: [String: Set<String>] = [:]
+        for (path, labels) in sources {
+            for label in labels where targets[Self.key(label)] == path {
+                for key in AppShortNames.candidates(for: label, system: path.hasPrefix("/System/"))
+                    where choices[key] == nil {
+                    inferred[key, default: []].insert(path)
+                }
+            }
+        }
+        for (key, paths) in inferred {
             guard paths.count == 1, let path = paths.first else { ambiguous.insert(key); continue }
             names[key] = commands[path]
             targets[key] = path
@@ -155,7 +175,6 @@ struct MacAppCatalog {
 
     // Add speech aliases only when the corresponding bundle actually exists.
     private static let aliases: [String: [String]] = [
-        "Clash Verge": ["Clash"],
         "Google Chrome": ["浏览器", "谷歌浏览器", "Chrome", "Chrome浏览器"],
         "Safari": ["苹果浏览器", "Safari浏览器"], "Finder": ["访达"],
         "WeChat": ["微信"], "DingTalk": ["钉钉"], "TencentMeeting": ["腾讯会议"],
